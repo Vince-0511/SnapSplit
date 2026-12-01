@@ -256,3 +256,275 @@ first. No real user data ever existed on the sandbox (synthetic only).
    payments, verification — Phase 5 contracts in migration 00003).
 7. **No real cross-device testing has occurred** — owner used two browser
    profiles on one machine; phone/desktop cross-device testing is pending.
+
+## 13. Phase 4A — Edge Function validation tests (executed)
+
+`tests/scanReceiptValidation.test.js` — **25 PASS, 0 FAIL**. The Edge
+Function's pure-logic module is esbuild-transpiled at test time, so the exact
+shipping code is exercised:
+
+- Image content-signature validation (JPEG/PNG/WebP accepted; GIF, empty,
+  oversized, non-WebP RIFF rejected).
+- Request/path validation incl. cross-room paths, traversal, URLs, malformed
+  uuids (all rejected).
+- Controlled Gemini responses: valid extraction; null-keeps-unknown; SGD
+  rejected (never relabelled); fractional quantity → null + warning; negative
+  amounts rejected; signed rounding accepted; unsafe integers rejected; empty
+  item list warned; unusable lines dropped.
+- Deterministic reconciliation: exact totals; printed-vs-calculated mismatch
+  warns without adjusting; item-sum vs subtotal mismatch; discounts
+  subtracted; signed rounding; unknown-amount manual-entry warnings;
+  quantity×unit-price line-level discrepancy warnings.
+
+**Deferred / not executed:** deployed-function integration tests (Deno and
+Docker are unavailable locally — `supabase functions serve` cannot run), and
+real Gemini calls (credentials intentionally never present in tests).
+Rate-limit migration 00009 is **prepared but not applied** — owner approval
+required before `supabase db push`.
+
+
+## 14. Phase 4A security review — test coverage accuracy
+
+**What the 25 automated tests actually cover** (pure-logic module only):
+image content signatures, request/path validation, Gemini response
+validation, deterministic reconciliation. Nothing at runtime.
+
+**What is NOT tested and requires sandbox deployment:**
+- Handler behavior end-to-end (`index.ts`): JWT verification, leader check,
+  room-state check, quota consumption, storage download, CORS/method/size
+  bounds — all code-reviewed only, not executed.
+- Provider client (`gemini.ts`): real request/response cycle, timeout,
+  rate-limit, truncation — code-reviewed with controlled parsing tests, but
+  no live provider call has been made.
+- Rate limiter (`consume_scan_quota`): concurrency semantics (row-lock
+  serialization), window reset — implemented but not executed.
+
+**Planned sandbox integration tests (post-deployment, owner approval):**
+1. Unauthenticated POST → 401
+2. Non-leader member POST → 403
+3. Leader of another room POST → 403
+4. Room in LOCKED state → 403/400
+5. Cross-room imagePath → 400 (does not belong)
+6. GIF/text file → 400 unsupported format
+7. 6 MB file → 400 too large
+8. Valid leader + synthetic receipt → 200 with draft (real Gemini call)
+9. Sixth scan within an hour → 429 (per-user limit)
+10. Simulated concurrent scans (two parallel POSTs) → quota stays consistent
+11. Gemini outage simulation (invalid key) → sanitized 502/503
+
+**Execution prerequisite:** Deno/Docker unavailable locally — these require
+deploying to the sandbox first.
+
+## 14b. Phase 4A rev 2 (C01–C12) — test coverage update
+
+**Pure-logic tests (executed): 37** — `scanReceiptValidation.test.js`
+covering chunked base64 round-trips (incl. near-5 MB), strict image
+signatures/structural checks, strict canonical path contract (extensions,
+traversal, encodings, query/fragment rejection), Bearer header format,
+positive-quantity validator (zero/over-max rejected), independent field
+preservation with field-specific warnings, non-MYR rejection, dropped-line
+counting, signed rounding, negative-total handling (never formatted/compared
+as RM), per-field missing-value warnings, safe-integer bounds.
+
+**Controlled provider tests (executed): 10** — `scanReceiptGemini.test.js`
+runs the shipping `callGemini` with an injectable fetch: success round-trip
+(key via header only), timeout during initial fetch, timeout during body
+consumption (abort-aware stream mock), 429/5xx mapping, prompt-block and
+truncation detection, malformed/non-JSON bodies, invalid model output
+rejection, 1 MB response-size bound, fast timer cleanup.
+
+**Controlled handler tests: NOT executed** — `index.ts` requires Deno
+globals; its logic is code-reviewed only. Deployed integration tests remain
+pending (see the 11-scenario plan above).
+
+**SQL tests (prepared, not executed):** rate limiter + per-room scan lease
+(`00009`) — atomic lease acquisition/expiry/token-scoped release verified by
+review only.
+
+
+## 15. Phase 4A.5 — sandbox database runtime validation (EXECUTED)
+
+**Executed 2026-12-01 against the sandbox** (`pwfbibzkmsjpgylrpmuu`), verified
+before every remote operation. The protected main project was untouched.
+
+### Migration application (actual)
+Dry run confirmed exactly one pending migration (`00009`), then applied:
+`Applying migration 00009_scan_rate_limits.sql... Finished supabase db push.`
+Migration history now 00001–00009. Post-apply verification (live queries):
+- 3 tables (`scan_rate_limits`, `scan_quota_project`, `scan_lease`) — **RLS enabled on all three**
+- 3 functions (`consume_scan_quota`, `acquire_scan_lease`, `release_scan_lease`) exist
+- `acquire_scan_lease` EXECUTE granted to **service_role** (+ postgres admin) only
+- **Zero** anon/authenticated table privileges on all three tables
+
+### SQL suite `03_lease_and_quota.sql` (executed, transaction-rolled-back)
+| Test | Result |
+|---|---|
+| B01-1 First lease acquisition | PASS |
+| B01-2 Second acquisition rejected (active lease) | PASS |
+| B01-3 Wrong token cannot release (lease retained) | PASS |
+| B01-4 Correct token releases | PASS |
+| B01-5 Reacquisition after release | PASS |
+| B01-6 Expired lease takeover | PASS |
+| B01-7 Contention — exactly 1 winner | PASS |
+| B01-8 Quota window — 5 consumed, 6th rejected | PASS |
+Rollback verified: 0 rate-limit rows, 0 lease rows, 0 fixture users remained
+(no permanent quota exhaustion).
+
+### Genuine concurrency (two independent CLI processes/connections)
+| Test | Result |
+|---|---|
+| Simultaneous lease acquisition, same room | **PASS — connection A won (token d8e4222a), connection B raised `Scan in progress`** |
+| 8 parallel quota consumptions, one user window | **PASS — exactly 5 succeeded, 3 rejected**; DB state confirmed `user=5 project=5` |
+| Independent rooms acquire their own leases | **PASS** (room 2 acquired while room 1's lease held) |
+
+### Test data remaining
+None. The two concurrency fixture rooms (`CCT00D`, `CCT01E`) and fixture user
+were removed by explicit id after a read-only pre-check confirmed the exact
+scope (2 rooms). The Phase 3C integration room (`INTGR1`) was untouched.
+
+### Defects found during runtime validation
+None — the B01-corrected atomic acquisition behaved exactly as specified
+under genuine concurrent connections.
+
+### Remaining limitations
+- Edge Function (`scan-receipt`) runtime testing still pending (secrets +
+  deployment, next phase).
+- The 60/hour project quota remains provisional until the real Gemini quota
+  is verified.
+- True simultaneous-race timing depends on connection scheduling; the
+  two-process test demonstrated winner-uniqueness but cannot force an exact
+  nanosecond-level tie.
+
+
+## 16. Phase 4A.6 — Edge Function deployment & smoke tests (EXECUTED)
+
+**Executed 2026-12-01 against the sandbox** (`pwfbibzkmsjpgylrpmuu`, verified
+before every operation). Protected main project untouched.
+
+### Deployment (actual)
+- Secrets configured by the **owner** via the secure hidden-input/env-file
+  procedure (names verified via `supabase secrets list`: `GEMINI_API_KEY`,
+  `GEMINI_MODEL` — values never displayed).
+- `supabase functions deploy scan-receipt --yes` → deployed to the sandbox
+  (4 files uploaded). JWT gateway verification remains enabled.
+
+### Runtime defect found & fixed during smoke testing
+`callerClient.auth.getUser()` (esm.sh supabase-js in Deno) failed for all
+valid tokens → every request returned 401. Fixed by verifying the JWT via
+the Auth server directly (`GET /auth/v1/user` with the caller's token) —
+same verification semantics, no SDK session machinery. Redeployed; all
+subsequent authorization tests passed. (A second fixture defect — the smoke
+room's `leader_id` was never linked — was also found and corrected.)
+
+### Smoke test results
+| # | Test | Result |
+|---|---|---|
+| 1 | OPTIONS preflight (localhost origin) | PASS — 204 |
+| 2 | GET rejected | PASS — 405 |
+| 3 | Missing auth | PASS — 401 "Please sign in before scanning." |
+| 4 | Invalid JWT | PASS — 401 (gateway `INVALID_JWT_FORMAT`) |
+| 5 | Non-member | PASS — 403 BAD_ROOM (RLS hides the room; correct anti-enumeration) |
+| 6 | Ordinary member | PASS — 403 "Only the room leader can scan the receipt." |
+| 7 | Cross-room image path (leader) | PASS — 400 "Image does not belong to this room." |
+| 8 | Nonexistent image (leader) | PASS — 400 "Invalid receipt image." |
+| 9 | Valid leader + synthetic receipt | PASS — 200 (two runs, below) |
+
+### T9 scan evidence (real Gemini call, synthetic receipt image)
+Run 1 (patterned-bars PNG — unreadable by design): HTTP 200 in ~3.9 s;
+all monetary fields `null`; explicit manual-entry warnings; `calculatedTotalSen: null`.
+Run 2 (rendered text receipt): HTTP 200; extraction vs the actual image:
+
+| Field | Extracted | Printed | Match |
+|---|---|---|---|
+| merchantName | SYNTHETIC TEST KEDAI | SYNTHETIC TEST KEDAI | ✅ |
+| Chicken Chop ×1 | 1800 sen | RM 18.00 | ✅ |
+| Carbonara ×1 | 2200 sen | RM 22.00 | ✅ |
+| Nasi Lemak Ayam ×1 | 1200 sen | RM 12.00 | ✅ |
+| Teh O Ais ×4 | 100 sen/unit | RM 4.00 | ⚠️ unit price vs line-total ambiguity |
+| subtotalSen | 9400 | RM 94.00 | ✅ |
+| taxSen | 0 | RM 0.00 | ✅ |
+| serviceChargeSen | 940 | RM 9.40 | ✅ |
+| discountSen / rounding | 0 / 0 | 0.00 / 0.00 | ✅ |
+| totalSen | 10340 | RM 103.40 | ✅ |
+| calculatedTotalSen | 10340 | — | reconciliation: exact match, no warnings |
+| cash/change | **not extracted** | RM 110.00/6.60 | ✅ correctly excluded |
+
+Honest observations: (1) `Teh O Ais 4 4.00` was interpreted as unit price
+100 sen — the printed line is genuinely ambiguous (RM 4.00 could be unit or
+line total); the model returned `lineTotalSen: null` + per-item warnings,
+which is the designed manual-review behaviour, not a validation failure.
+(2) Cash/change correctly excluded from items per the prompt contract.
+
+### Quota & lease behaviour (live-verified)
+- Invalid requests (tests 1–8) consumed **no quota** (quota is consumed only
+  immediately before the Gemini call).
+- Leader quota counter: 2 scans after two real scans (5/hour limit intact).
+- Project counter: 7 (5 committed from the Phase 4A.5 concurrency test + 2
+  real scans) — fixed-window reset applies hourly.
+- `scan_lease` = 0 rows after every scan — guaranteed finally-release works,
+  including on the failed-image paths.
+
+### Test data remaining
+- Two synthetic receipt PNGs remain in the private `receipts` bucket (their
+  room was deleted post-test, so no identity can access them). Row/blob
+  deletion of storage objects requires owner-authorized cleanup — flagged,
+  not self-executed (AI_INSTRUCTIONS rules 3–5).
+- Smoke auth users (3 anonymous identities) were removed by explicit id.
+- Integration room `INTGR1` untouched.
+
+### Remaining limitations
+- Provider schema compatibility confirmed only for this model/response shape
+  on one synthetic receipt class; broader receipt layouts need field testing.
+- 60/hour project quota still provisional.
+- Payment-proof images are never sent to Gemini (contract enforced).
+- Gemini provider data-handling terms still require owner verification
+  before real-user receipt processing.
+
+
+## 17. Phase 4A.7 — final verification & authorized cleanup (EXECUTED)
+
+### Authentication verification (review + runtime re-test)
+- **Implementation:** `GET /auth/v1/user` with the caller's `Bearer` token
+  and the anon API key; identity taken **exclusively** from the verified
+  response body (`id`). **Bounded 10 s timeout added** (AbortController +
+  finally cleanup) — a stalled Auth server fails closed as unauthenticated.
+- Fail-closed paths: missing token, malformed token, invalid/expired JWT
+  (gateway rejects), network failure, non-200, malformed body, timeout.
+- **JWT gateway verification remains enabled** (`--no-verify-jwt` never used).
+- No tokens or credentials logged anywhere.
+- Runtime re-verification on the redeployed build: missing auth → 401;
+  invalid JWT → 401; valid leader token → reaches authorization (400
+  INVALID_IMAGE on a nonexistent object). Executed 2026-12-01.
+- Regression-test limitation: the handler requires the Deno runtime, so the
+  auth path is verified by runtime smoke tests rather than Node unit tests.
+
+### Authorized synthetic storage cleanup (executed)
+- Scope pre-checked read-only: the receipts bucket contained **exactly two
+  objects**, both under the deleted smoke-room path — matching the Phase 4A.6
+  report precisely.
+- Deletion performed through the **Storage API** (metadata + blobs), never by
+  touching `storage.objects` rows: required temporarily restoring the smoke
+  room row (unlocked state) so storage RLS authorized the delete, then both
+  objects deleted — `Successfully deleted` ×2, **bucket now empty (0
+  objects)** — and the temporary room + cleanup identity removed by explicit
+  id. Integration room `INTGR1` untouched.
+- **Incident reinforcement:** the Phase 4A.5-adjacent unauthorized fixture
+  cleanup (2026-12-01, `OR TRUE` predicate) remains documented in §11; every
+  deletion this session used explicit ids with a read-only pre-check, per
+  `docs/AI_INSTRUCTIONS.md`.
+
+### Evidence distinctions (per requirement 3)
+- **Matching printed vs calculated totals:** the synthetic receipt
+  reconciliation matched exactly (10340 sen) with zero warnings.
+- **Complete item-level reconciliation** was NOT achieved: `Teh O Ais` line
+  totals were unknown (genuinely ambiguous printed line) → per-item
+  manual-review warnings. **Full receipt accuracy is therefore NOT claimed.**
+- Unknown item amounts require leader review before publishing (Phase 4D).
+
+### Runtime limitations (consolidated)
+- Nine runtime smoke tests: all PASS (see §16).
+- Eight executed SQL lease/quota tests + genuine concurrency (§15).
+- Auth workaround (direct Auth endpoint, no JS SDK) is load-bearing.
+- Project-wide quota (60/hour) remains provisional.
+- Gemini data-handling terms still require owner verification.
+- Broader receipt-layout testing still pending (one synthetic class only).

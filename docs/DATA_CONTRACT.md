@@ -18,7 +18,12 @@ Discount representation: a `RM 5` discount is stored as `discountSen = 500`
 (never negative). Calculations do `total = subtotal + tax + service − discount
 + rounding`.
 
-## AI extraction response (scan-receipt Edge Function)
+## AI extraction response (scan-receipt Edge Function — implemented 4A)
+
+Request: `POST /functions/v1/scan-receipt`
+`{ "roomId": "<uuid>", "imagePath": "receipts/<roomId>/<uuid>.<ext>" }`
+Errors: `{ "error": "<friendly message>" }` with 400/401/403/429/422/502/504.
+Success: `{ "draft": <schema below>, "calculatedTotalSen": number|null }`
 
 ```json
 {

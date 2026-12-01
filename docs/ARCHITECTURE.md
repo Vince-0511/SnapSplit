@@ -73,6 +73,31 @@ checking their banking app.
 | Storage policies | room-scoped paths; proofs visible only to submitter + leader |
 | Edge Function | the only Gemini caller; key in Supabase Secrets |
 
+## Receipt scanning — Edge Function `scan-receipt` (Phase 4A)
+
+```
+Leader UI → uploadReceiptImage (storage 'receipts/<roomId>/<uuid>.<ext>')
+          → aiService.extractReceipt(roomId, imagePath)
+          → POST /functions/v1/scan-receipt  (Bearer = leader's JWT)
+                ├─ JWT identifies the caller (never client claims)
+                ├─ rooms read via caller's RLS: leader? state WAITING/SELECTING?
+                ├─ quota check: consume_scan_quota() — DB-backed, 5 scans/hour
+                ├─ download image from private bucket (leader's token)
+                ├─ content-signature validation (JPEG/PNG/WebP, ≤5 MB)
+                ├─ Gemini generateContent (GEMINI_API_KEY server-side only)
+                ├─ response validated + reconciled deterministically
+                └─ return { draft, calculatedTotalSen } for HUMAN review
+```
+
+Key rules:
+- The draft is **never persisted** as a receipt; the leader reviews/edits it,
+  and publishing happens through a controlled RPC in a later phase.
+- AI never computes payable amounts — `reconcile()` is deterministic code.
+- Unknown values stay `null`; zero means "receipt shows zero".
+- Non-MYR receipts are rejected, never relabelled.
+- Errors are sanitized; no provider details, tokens, or receipt contents in
+  logs or responses.
+
 ## Authentication lifecycle (Phase 3C)
 
 Visitors get an **anonymous** Supabase session — no registration:
