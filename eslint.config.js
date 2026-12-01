@@ -21,8 +21,15 @@ export default [
       ...js.configs.recommended.rules,
       ...reactHooks.configs.recommended.rules,
       'react-refresh/only-export-components': 'warn',
-      'no-unused-vars': ['error', { varsIgnorePattern: '^_' }],
+      'no-unused-vars': ['error', { varsIgnorePattern: '^_', argsIgnorePattern: '^_' }],
     },
+  },
+  // Context files export both their Provider and the context object
+  // (consumed by hooks in src/hooks). That is the standard React pattern,
+  // so the fast-refresh stylistic warning is switched off only here.
+  {
+    files: ['src/contexts/**/*.jsx'],
+    rules: { 'react-refresh/only-export-components': 'off' },
   },
   {
     files: ['tests/**/*.js', 'tests/**/*.jsx', 'src/test/**/*.js'],

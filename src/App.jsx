@@ -1,23 +1,51 @@
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { Route, Routes } from 'react-router-dom'
+import { AuthProvider } from './contexts/AuthContext'
 import MainLayout from './layouts/MainLayout'
+import RoomLayout from './layouts/RoomLayout'
+import { RoomProvider } from './contexts/RoomContext'
 import HomePage from './pages/HomePage'
+import CreateRoomPage from './pages/CreateRoomPage'
+import JoinRoomPage from './pages/JoinRoomPage'
+import RoomPage from './pages/RoomPage'
+import ReceiptPage from './pages/ReceiptPage'
+import SplitPage from './pages/SplitPage'
+import PaymentPage from './pages/PaymentPage'
+import SummaryPage from './pages/SummaryPage'
 import NotFoundPage from './pages/NotFoundPage'
 
 /**
  * App routes for Prototype v0.1.
- * Phase 2 will add /create, /join and /room/:code/* pages.
+ * Public pages use MainLayout; room pages share RoomLayout, which
+ * loads room data through RoomProvider and provides it to all room pages.
  */
 function App() {
   return (
-    <Routes>
-      <Route element={<MainLayout />}>
-        <Route path="/" element={<HomePage />} />
-        {/* Placeholder redirects so the route names exist from day one. */}
-        <Route path="/create" element={<Navigate to="/" replace />} />
-        <Route path="/join" element={<Navigate to="/" replace />} />
-        <Route path="*" element={<NotFoundPage />} />
-      </Route>
-    </Routes>
+    <AuthProvider>
+      <Routes>
+        <Route element={<MainLayout />}>
+          <Route path="/" element={<HomePage />} />
+          <Route path="/create" element={<CreateRoomPage />} />
+          <Route path="/join" element={<JoinRoomPage />} />
+          <Route path="*" element={<NotFoundPage />} />
+        </Route>
+
+        {/* Room pages: RoomProvider is inside RoomLayout's route so useParams works. */}
+        <Route
+          path="/room/:code"
+          element={
+            <RoomProvider>
+              <RoomLayout />
+            </RoomProvider>
+          }
+        >
+          <Route index element={<RoomPage />} />
+          <Route path="receipt" element={<ReceiptPage />} />
+          <Route path="split" element={<SplitPage />} />
+          <Route path="payment" element={<PaymentPage />} />
+          <Route path="summary" element={<SummaryPage />} />
+        </Route>
+      </Routes>
+    </AuthProvider>
   )
 }
 
