@@ -14,7 +14,7 @@ import { USE_MOCK_DATA } from '../utils/constants'
  * is built in Phase 5 — the estimate shown here is deliberately simple.
  */
 function SplitPage() {
-  const { me } = useRoom()
+  const { me, isMock } = useRoom()
   // Local demo state: which item ids "I" have claimed.
   const [claimedIds, setClaimedIds] = useState(['item-mock-1'])
 
@@ -31,6 +31,18 @@ function SplitPage() {
       current.includes(itemId)
         ? current.filter((id) => id !== itemId)
         : [...current, itemId],
+    )
+  }
+
+  if (!isMock) {
+    return (
+      <Card>
+        <h2 className="font-semibold">Item selection</h2>
+        <p className="mt-1 text-sm text-warning">
+          Item claiming opens once the leader publishes a receipt (Phase 4/5) —
+          not available in the live backend yet.
+        </p>
+      </Card>
     )
   }
 

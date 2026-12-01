@@ -9,5 +9,9 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: './src/test/setup.js',
+    // Unit tests always run in mock mode regardless of the developer's
+    // .env.local — no network in tests; live behaviour is covered by
+    // browser integration scenarios (docs/TESTING.md).
+    env: { VITE_USE_MOCK_DATA: 'true' },
   },
 })

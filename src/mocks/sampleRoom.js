@@ -8,7 +8,7 @@ import { PARTICIPANT_ROLE, ROOM_STATUS } from '../utils/constants'
 /** A realistic room, as it looks while participants select items. */
 export const sampleRoom = {
   id: 'room-mock-001',
-  code: 'ABC123',
+  code: 'ABC234',
   name: 'Friday Dinner @ Nasi Kukus Corner',
   status: ROOM_STATUS.SELECTING,
   leaderId: 'participant-mock-1',

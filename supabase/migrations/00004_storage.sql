@@ -209,14 +209,12 @@ create policy payment_proofs_insert on storage.objects
     and exists (
       select 1
       from public.participants p
-      join public.rooms rm on rm.id = p.room_id
-      where p.id = public.snaptrap_safe_uuid(
-              public.snaptrap_path_segment(storage.objects.name, 2))
+      join public.rooms r on r.id = p.room_id
+      where p.id = public.snaptrap_safe_uuid(public.snaptrap_path_segment(name, 2))
         and p.auth_user_id = auth.uid()
-        and p.room_id = public.snaptrap_safe_uuid(
-              public.snaptrap_path_segment(storage.objects.name, 1))
+        and p.room_id = public.snaptrap_safe_uuid(public.snaptrap_path_segment(name, 1))
         and p.role = 'MEMBER'
-        and rm.status = 'SETTLING'
+        and r.status = 'SETTLING'
     )
   );
 

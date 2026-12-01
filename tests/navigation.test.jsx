@@ -2,17 +2,21 @@ import { describe, expect, it } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
+import { AuthProvider } from '../src/contexts/AuthContext'
 import App from '../src/App'
 
 /**
  * Navigation smoke tests: visitors can move through the public pages,
  * and the landing page shows the primary actions.
- * Room pages render with the mock room code (ABC123).
+ * Room pages render with the mock room code (ABC234).
+ * All routes now render inside AuthProvider (pages use useAuth).
  */
 function renderAppAt(initialPath) {
   return render(
     <MemoryRouter initialEntries={[initialPath]}>
-      <App />
+      <AuthProvider>
+        <App />
+      </AuthProvider>
     </MemoryRouter>,
   )
 }
@@ -45,7 +49,7 @@ describe('public pages', () => {
 
 describe('room pages (mock data)', () => {
   it('room lobby shows mock participants and mock mode banner', () => {
-    renderAppAt('/room/ABC123')
+    renderAppAt('/room/ABC234')
     expect(screen.getByText(/Mock mode/i)).toBeInTheDocument()
     expect(screen.getByText('Nadia')).toBeInTheDocument()
     expect(screen.getByText('Wei Jian')).toBeInTheDocument()

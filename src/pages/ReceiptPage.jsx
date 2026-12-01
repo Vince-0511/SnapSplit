@@ -6,6 +6,7 @@ import LoadingSpinner from '../components/common/LoadingSpinner'
 import { useRoom } from '../hooks/useRoom'
 import { extractReceipt } from '../services/aiService'
 import { formatMYR } from '../utils/currency'
+import { USE_MOCK_DATA } from '../utils/constants'
 
 /**
  * ReceiptPage — leader uploads/scans a receipt and reviews the result.
@@ -49,6 +50,19 @@ function ReceiptPage() {
         <h2 className="font-semibold">Receipt</h2>
         <p className="mt-1 text-sm text-ink-secondary">
           Only the leader uploads the receipt here. You&apos;ll claim your items in the Split tab once it&apos;s published.
+        </p>
+      </Card>
+    )
+  }
+
+  if (!USE_MOCK_DATA) {
+    return (
+      <Card>
+        <h2 className="font-semibold">Receipt preparation</h2>
+        <p className="mt-1 flex items-center gap-1.5 text-sm text-warning">
+          <TriangleAlert aria-hidden="true" className="size-4" />
+          Receipt upload and AI scanning arrive in Phase 4 — this area is not
+          functional in the live backend yet.
         </p>
       </Card>
     )

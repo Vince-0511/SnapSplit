@@ -1,32 +1,46 @@
 import { Outlet, NavLink, Navigate } from 'react-router-dom'
-import { Copy, Check, ReceiptText } from 'lucide-react'
+import { Copy, Check, ReceiptText, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
+import { useParams } from 'react-router-dom'
 import { useRoom } from '../hooks/useRoom'
-import { ROOM_STATUS, ROOM_STATUS_LABELS } from '../utils/constants'
+import { ROOM_STATUS_LABELS } from '../utils/constants'
 import StatusBadge from '../components/common/StatusBadge'
 import MockModeBanner from '../components/common/MockModeBanner'
+import LoadingSpinner from '../components/common/LoadingSpinner'
+import Card from '../components/common/Card'
 
 /**
  * RoomLayout — shell for pages inside a room (/room/:code/...).
- * Shows room name, code (with copy), status badge and step navigation.
- * The steps listed match the room workflow: lobby → receipt → split → payment → summary.
+ * Live mode: shows loading and membership states; unknown code or missing
+ * membership routes the visitor to the join page WITHOUT exposing any room
+ * information. Mock mode keeps the banner + demo behaviour.
  */
 
 const ROOM_STEPS = [
-  { path: '', label: 'Lobby', statuses: [ROOM_STATUS.WAITING] },
-  { path: 'receipt', label: 'Receipt', statuses: [ROOM_STATUS.WAITING, ROOM_STATUS.SELECTING] },
-  { path: 'split', label: 'Split', statuses: [ROOM_STATUS.SELECTING, ROOM_STATUS.LOCKED] },
-  { path: 'payment', label: 'Payment', statuses: [ROOM_STATUS.LOCKED, ROOM_STATUS.SETTLING] },
-  { path: 'summary', label: 'Summary', statuses: [ROOM_STATUS.SETTLING, ROOM_STATUS.COMPLETED] },
+  { path: '', label: 'Lobby' },
+  { path: 'receipt', label: 'Receipt' },
+  { path: 'split', label: 'Split' },
+  { path: 'payment', label: 'Payment' },
+  { path: 'summary', label: 'Summary' },
 ]
 
 function RoomLayout() {
-  const { room, participants, isLeader, isMock } = useRoom()
+  const { code } = useParams()
+  const { room, participants, loading, error, refresh } = useRoom()
   const [copied, setCopied] = useState(false)
 
+  if (loading) {
+    return (
+      <div className="flex min-h-screen flex-col">
+        <MockModeBanner />
+        <LoadingSpinner label="Loading room…" className="flex-1" />
+      </div>
+    )
+  }
+
+  // Unknown code or no membership: never reveal whether the room exists.
   if (!room) {
-    // Unknown room code: send visitors back to the join page.
-    return <Navigate to="/join" replace />
+    return <Navigate to={`/join?code=${code}`} replace />
   }
 
   async function copyInviteLink() {
@@ -36,7 +50,7 @@ function RoomLayout() {
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     } catch {
-      // Clipboard can be unavailable (e.g. insecure context) — fail quietly.
+      // Clipboard unavailable — fail quietly (manual copy still possible).
     }
   }
 
@@ -60,12 +74,10 @@ function RoomLayout() {
               </p>
             </div>
             <div className="flex flex-col items-end gap-1">
-              <StatusBadge tone="info" label={ROOM_STATUS_LABELS[room.status]} />
-              {(isLeader || isMock) && (
-                <span className="text-xs text-ink-secondary">
-                  {participants.length} participants
-                </span>
-              )}
+              <StatusBadge tone="info" label={ROOM_STATUS_LABELS[room.status] ?? room.status} />
+              <span className="text-xs text-ink-secondary">
+                {participants.length} participants
+              </span>
             </div>
           </div>
           {/* Step navigation — horizontal tabs, scrollable on tiny screens */}
@@ -83,6 +95,17 @@ function RoomLayout() {
         </div>
       </header>
       <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-6">
+        {error && (
+          <Card className="mb-4 border border-error/30 bg-red-50">
+            <p role="alert" className="flex items-center justify-between gap-3 text-sm text-error">
+              {error}
+              <button type="button" onClick={refresh}
+                className="inline-flex items-center gap-1 font-medium text-primary">
+                <RefreshCw aria-hidden="true" className="size-3.5" /> Retry
+              </button>
+            </p>
+          </Card>
+        )}
         <Outlet />
       </main>
     </div>

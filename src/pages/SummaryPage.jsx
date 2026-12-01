@@ -24,7 +24,7 @@ const MOCK_PAYMENT_STATUSES = {
 }
 
 function SummaryPage() {
-  const { participants, me } = useRoom()
+  const { participants, me, isMock } = useRoom()
 
   const total = sampleReceipt.totalSen
   const leaderShare = MOCK_SHARES_SEN[participants.find((p) => p.id === 'participant-mock-1')?.id] ?? 0
@@ -33,6 +33,17 @@ function SummaryPage() {
     .filter((p) => MOCK_PAYMENT_STATUSES[p.id] === PAYMENT_STATUS.VERIFIED)
     .reduce((sum, p) => sum + (MOCK_SHARES_SEN[p.id] ?? 0), 0)
   const outstanding = expectedRepayments - verified
+
+  if (!isMock) {
+    return (
+      <Card>
+        <h2 className="font-semibold">Settlement summary</h2>
+        <p className="mt-1 text-sm text-warning">
+          The settlement summary becomes available after bill locking (Phase 5).
+        </p>
+      </Card>
+    )
+  }
 
   return (
     <div className="flex flex-col gap-4">

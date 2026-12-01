@@ -24,7 +24,7 @@ const MOCK_SHARES_SEN = {
 }
 
 function PaymentPage() {
-  const { me, isLeader, participants } = useRoom()
+  const { me, isLeader, participants, isMock } = useRoom()
   const [copied, setCopied] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [myStatus, setMyStatus] = useState(PAYMENT_STATUS.UNPAID)
@@ -47,6 +47,18 @@ function PaymentPage() {
     } finally {
       setSubmitting(false)
     }
+  }
+
+  if (!isMock) {
+    return (
+      <Card>
+        <h2 className="font-semibold">Payment settlement</h2>
+        <p className="mt-1 text-sm text-warning">
+          Payments open after the bill is locked (Phase 5) — nothing here is
+          live yet. Never pay based on this screen in the current phase.
+        </p>
+      </Card>
+    )
   }
 
   if (isLeader) {

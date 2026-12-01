@@ -73,5 +73,17 @@ checking their banking app.
 | Storage policies | room-scoped paths; proofs visible only to submitter + leader |
 | Edge Function | the only Gemini caller; key in Supabase Secrets |
 
+## Authentication lifecycle (Phase 3C)
+
+Visitors get an **anonymous** Supabase session — no registration:
+1. On app load, an existing session is restored (refresh survival).
+2. A new session is created lazily when the user first creates/joins a room
+   (`ensureSession`); concurrent callers share one in-flight promise, so
+   React StrictMode or double clicks can never create two identities.
+3. Sessions persist in localStorage; `onAuthStateChange` keeps the UI in
+   sync; the subscription is cleaned up on unmount.
+Tokens are never rendered or logged. RLS — not the UI — remains the
+authorization boundary; role checks in the interface are UX only.
+
 See `DATABASE.md` for the full table/RLS/function reference and
 `DATA_CONTRACT.md` for data shapes.
