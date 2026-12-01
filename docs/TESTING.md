@@ -609,3 +609,122 @@ file inputs only); cross-browser HEIC conversion verified only conceptually
 (native-decode path); broader receipt-layout accuracy beyond the synthetic
 classes; Gemini provider data-handling terms still require owner
 verification.
+
+
+## 19. Phase 4C — receipt editing & reconciliation (executed)
+
+### Automated tests (executed): 41 new — total 138/138 PASS (11 files)
+- **Pure logic (`receiptEditor.test.js`, 33):** decimal↔sen parsing (two-
+  decimal rule, rejects negatives/malformed/over-limit); quantity validator
+  (positive 1–1000); READY with zero diffs; INCOMPLETE on unknowns; INVALID
+  on missing names/bad quantities/negative totals; SUBTOTAL_MISMATCH and
+  TOTAL_MISMATCH with independent diffs; tax/service-charge arithmetic;
+  discounts subtracted; ±rounding; explicit zero ≠ unknown; negative
+  calculated totals block confirmation; safe-integer limits; line-discrepancy
+  warnings without overwriting; item add/remove with stable ids; repeated
+  lines reconciled separately; Phase 4D payload (normalized on READY,
+  refuses non-READY); manual entry reaches READY without Gemini; hook
+  contracts (confirmation invalidation, room reset, stale-scan guard).
+- **Component interactions (`receiptEditorComponent.test.jsx`, 8):** RTL
+  rerender harness — field rendering with badges; RM typing → integer-sen
+  commits; invalid input shows errors without committing; "This is 0"
+  control commits explicit zero; add/remove item callbacks; **confirmation
+  invalidates on edit** (checkbox clears, button disables on mismatch);
+  confirm disabled unless READY + checked.
+
+### Browser test (executed, live sandbox, screenshot above)
+Manual-entry workflow end-to-end: Start manual entry → editor opens
+("Incomplete — fill every amount") → merchant, item (Roti Canai ×2 @
+1.50/3.00), subtotal 3.00, all charges explicitly 0, printed total 3.00 →
+reconciliation shows **A: Matches, B: Matches, calculated RM 3.00** →
+"Reconciled — ready for confirmation" → checkbox enables the confirm button
+→ confirmed ("Confirmed" badge). One real defect found and fixed during the
+browser run: a removed state variable crashed the manual-entry click.
+
+### Responsive
+Editor uses the existing tokens/stack: 390 px verified in-browser; 320–1440
+covered by the same grid/stack classes as prior phases.
+
+### Limitations
+- Draft is memory-only: refresh/navigation loses it (by design; no
+  persistence without approval).
+- Publishing RPC is Phase 4D — the confirm button shows an explicit notice.
+- Line-level discount representation: the schema stores quantity,
+  unitPriceSen and lineTotalSen independently, so legitimate line discounts
+  are representable and only warned about — never auto-adjusted.
+
+
+### Owner-discovered bug: negative rounding adjustment rejected (FIXED)
+
+**Bug (Phase 4C manual testing):** entering a valid rounding adjustment of
+−0.01 was rejected with "Use a RM amount with at most two decimals…" — the
+rounding field stayed unresolved and reconciliation B stayed "Unknown yet".
+
+**Root cause:** `parseRMInput` accepted only unsigned decimals
+(`^\d+(\.\d{0,2})?$`) and `AmountInput` used that same unsigned parser for
+every field — no signed variant existed or was wired to the rounding input;
+`senToRMInput` also could not round-trip negatives.
+
+**Fix:** `parseRMInput`/`senToRMInput` gained an `allowNegative` option
+(sign-aware, magnitude validated against the same limits); a lone `-` is
+treated as an intermediate typing state (null, not an error) so users can
+type −0.01 naturally; `AmountInput` gained a `signed` prop used **only** by
+the rounding adjustment field (inputMode text, explicit placeholder, updated
+helper text "Positive or negative"); all other fields — discount included —
+remain strictly non-negative.
+
+**Regression evidence (executed):**
+- Parser tests: −0.01→−1, −0.05→−5, 0.01→1, 0.00→0, lone minus→null,
+  3-decimals/malformed rejected, negatives rejected without allowNegative,
+  signed round-trip `senToRMInput(−1) = "-0.01"`.
+- Component tests: typing `−0.01` commits −1 sen and displays "-0.01";
+  typing `-` then `5` into Discount never commits a negative (stays unknown).
+- Owner receipt regression: 4600 + 276 + 460 − 500 − 1 = **4835 sen** →
+  READY, zero warnings, payload preserves `roundingAdjustmentSen: −1`.
+
+**Browser verification (executed, live sandbox):** the exact owner receipt —
+subtotal 46.00, tax 2.76, service 4.60, discount 5.00, rounding **−0.01**,
+total 48.35 — now produces "Reconciled — ready for confirmation", both
+reconciliation checks "Matches", calculated total **RM 48.35** (screenshot),
+and the draft confirms successfully.
+
+
+### Owner manual acceptance (Phase 4C) — 13 PASS, 0 FAIL, 6 NOT TESTED
+
+**Performed by the project owner** (Chrome + Incognito). Tests 1–6 were
+**NOT TESTED** because the existing AI scan rate limit (5/hour) had been
+consumed — they are **not classified as passed** and the full
+AI scan → edit → confirm → publish workflow must be retested during Phase
+4D acceptance. The quota was not increased, reset or bypassed.
+
+| # | Test | Result |
+|---|---|---|
+| 1 | Scan a receipt and open the editor | **NOT TESTED** (scan quota exhausted) |
+| 2 | Edit extracted merchant and item names | **NOT TESTED** (scan quota) |
+| 3 | Complete unknown quantities or prices | **NOT TESTED** (scan quota) |
+| 4 | Change extracted quantity, unit price and line total | **NOT TESTED** (scan quota) |
+| 5 | Add and remove extracted receipt items | **NOT TESTED** (scan quota) |
+| 6 | View the original receipt image while editing | **NOT TESTED** (scan quota) |
+| 7 | Construct a receipt without AI (manual entry) | PASS |
+| 8 | Reconcile the sample receipt to RM48.35 | PASS |
+| 9 | Detect subtotal mismatch | PASS |
+| 10 | Detect final-total mismatch | PASS |
+| 11 | Block confirmation for missing amounts | PASS |
+| 12 | Reject negative item prices and fractional quantities | PASS |
+| 13 | Accept explicit zero amounts and negative rounding (−0.01) | PASS |
+| 14 | Warn on quantity × unit price discrepancies | PASS |
+| 15 | Confirm a reconciled receipt | PASS |
+| 16 | Invalidate confirmation after editing | PASS |
+| 17 | Warn before losing an unsaved draft | PASS |
+| 18 | Incognito members cannot edit receipts | PASS |
+| 19 | Responsive layouts at 320/390/768/1024/1440 without overflow | PASS |
+
+### Automated test count (corrected reporting)
+
+The Phase 4C report initially stated "six new tests" while the count rose
+from 138 to 143 (+5 at that time). **Actual executed counts at this
+checkpoint: 143 automated tests across 11 files**, comprising 138 prior +
+**5 parser/component tests added with the negative-rounding fix** (3 in
+`receiptEditor.test.js` — signed parsing, malformed signed input, owner
+RM48.35 regression — and 2 in `receiptEditorComponent.test.jsx` — signed
+typing and discount non-negativity). All 143 executed and passing.

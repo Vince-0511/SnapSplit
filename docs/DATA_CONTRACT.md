@@ -127,3 +127,29 @@ SETTLING; status changes happen only through `verify_payment` / `reject_payment`
 
 Error convention: services **throw** `Error` with a user-safe message.
 Never expose raw Postgres errors or stack traces to the UI.
+
+
+## Authoritative line-total contract (mandatory for Phase 5)
+
+**`receipt_items.lineTotalSen` is the authoritative item amount.**
+`unitPriceSen` is supporting receipt information only.
+
+- A confirmed line total **may differ from quantity × unitPriceSen** (line-
+  level promotions, member prices, printed rounding). Validation only WARNS
+  about the difference — never corrects it. The Phase 4C editor preserves
+  both values and requires the leader to confirm deliberate discrepancies.
+- **Allocation (Phase 5)** distributes the confirmed `lineTotalSen` using the
+  integer portion/weight model: each participant's share is
+  `lineTotalSen × weight ÷ Σweights`, computed with exact rational arithmetic;
+  remainder sen go via deterministic largest-remainder with participant-id
+  tie-break. Example: line total 2500 sen shared by 3 equal weights →
+  834/833/833 sen (extra sen to the lexicographically-first participant id).
+- **Item-level discounts must not be applied twice:** if a line total already
+  reflects a discount (qty × unit ≠ line total), the difference is final —
+  receipt-level discount allocation does NOT deduct it again.
+- **Receipt-level discounts remain separate:** `receipts.discountSen` is
+  allocated proportionally across all items in addition to the confirmed line
+  totals, never mixed into them.
+- **Exact conservation:** the sum of every participant's share of every item,
+  plus allocated receipt-level charges/discounts, must equal the confirmed
+  receipt `totalSen` exactly (0-sen tolerance enforced by `lock_bill`).

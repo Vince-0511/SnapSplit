@@ -28,6 +28,10 @@ Supabase (one project)
    (`src/utils/splitCalculator.js`, Phase 5).
 2. **The frontend is never the sole authority.** Previews are for UX only.
    Authoritative amounts are computed and written by database functions.
+   **`lineTotalSen` is the authoritative per-item amount** (unit price is
+   supporting info); allocations distribute confirmed line totals with exact
+   rational arithmetic and largest-remainder sen distribution — full contract
+   in DATA_CONTRACT.md, mandatory for Phase 5.
 3. **The room code is an invitation identifier, not a credential.**
    Authorization = your anonymous auth identity + a row in `participants`.
    Codes are generated from cryptographically secure random bytes.

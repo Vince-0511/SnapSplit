@@ -5,7 +5,8 @@ import {
 import Button from '../components/common/Button'
 import Card from '../components/common/Card'
 import LoadingSpinner from '../components/common/LoadingSpinner'
-import ReceiptDraftPreview from '../components/receipt/ReceiptDraftPreview'
+import ReceiptEditor from '../components/receipt/ReceiptEditor'
+import { useReceiptDraft } from '../hooks/useReceiptDraft'
 import { useRoom } from '../hooks/useRoom'
 import { extractReceipt } from '../services/aiService'
 import { uploadReceiptImage } from '../services/receiptService'
@@ -37,8 +38,9 @@ function ReceiptPage() {
   const [phase, setPhase] = useState('idle') // idle|validating|uploading|scanning|extracted|error
   const [error, setError] = useState(null)
   const [convertedNotice, setConvertedNotice] = useState(false)
-  const [result, setResult] = useState(null) // { draft, calculatedTotalSen }
   const [uploadedPath, setUploadedPath] = useState(null) // retry without re-upload
+  const [result, setResult] = useState(null) // final scan response (preview data)
+  const draftStore = useReceiptDraft(room?.id ?? null)
   const cameraInputRef = useRef(null)
   const galleryInputRef = useRef(null)
   const busy = SCANNING_STATES.includes(phase)
@@ -48,7 +50,7 @@ function ReceiptPage() {
 
   // §8: warn when leaving with an unsaved draft.
   useEffect(() => {
-    if (phase !== 'extracted') return undefined
+    if (phase !== 'extracted' && phase !== 'editing') return undefined
     const handler = (event) => {
       event.preventDefault()
       event.returnValue = '' // legacy required for Chrome
@@ -117,9 +119,12 @@ function ReceiptPage() {
       }
       // 4–6: AI extraction via the Edge Function.
       setPhase('scanning')
+      const seq = draftStore.startScan()
       const response = await extractReceipt(file, room.id, uploadedPath)
-      setResult(response)
-      setPhase('extracted')
+      // §8: stale-response protection — edits/room changes outrank late scans.
+      const loaded = draftStore.loadFromScan(response.draft, seq)
+      void loaded // false = superseded by a newer interaction; skip navigation
+      setPhase('editing')
     } catch (err) {
       setPhase('error')
       setError(err.message)
@@ -128,24 +133,11 @@ function ReceiptPage() {
   }
 
   function startManualEntry() {
-    // §8: Phase 4C will open the editor; for now state the handoff clearly.
+    // §5: manual mode builds a complete receipt without an image or Gemini.
     setError(null)
-    setPhase('extracted')
-    setResult({
-      draft: {
-        merchantName: null,
-        currency: 'MYR',
-        items: [],
-        subtotalSen: null,
-        taxSen: null,
-        serviceChargeSen: null,
-        discountSen: null,
-        roundingAdjustmentSen: null,
-        totalSen: null,
-        warnings: ['Manual entry — all values need to be filled in (editing arrives in Phase 4C).'],
-      },
-      calculatedTotalSen: null,
-    })
+    draftStore.startManualEntry()
+    setResult(null)
+    setPhase('editing')
   }
 
   // ---- Access control states ----------------------------------------------
@@ -278,16 +270,26 @@ function ReceiptPage() {
           </>
         )}
 
-        {phase === 'extracted' && result && (
+        {phase === 'editing' && draftStore.draft && (
           <>
-            <ReceiptDraftPreview
-              draft={result.draft}
-              calculatedTotalSen={result.calculatedTotalSen}
+            <ReceiptEditor
+              draft={draftStore.draft}
+              validation={draftStore.validation}
+              confirmed={draftStore.confirmed}
+              previewUrl={previewUrl}
+              onMerchant={draftStore.updateMerchant}
+              onAmount={draftStore.updateAmount}
+              onAddItem={draftStore.addItem}
+              onRemoveItem={draftStore.removeItem}
+              onItem={draftStore.updateItem}
+              onConfirm={() => {
+                // Phase 4D connects the publication RPC; for now record the
+                // confirmed draft visibly and keep it in room-scoped memory.
+                draftStore.confirm()
+                alert('Receipt draft confirmed — publishing to participants arrives in Phase 4D.')
+              }}
             />
             <div className="flex flex-wrap gap-2">
-              <Button variant="secondary" onClick={() => cameraInputRef.current?.click()}>
-                Scan a different receipt
-              </Button>
               <Button variant="ghost" onClick={refresh}>Refresh room</Button>
             </div>
           </>
