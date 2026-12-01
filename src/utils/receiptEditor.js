@@ -54,13 +54,18 @@ export function validateItem(item) {
   } else if (item.name.length > 80) {
     errors.name = 'Item names are limited to 80 characters.'
   }
-  if (item.quantity !== null && (item.quantity < 1 || item.quantity > MAX_QUANTITY)) {
-    errors.quantity = `Quantity must be 1–${MAX_QUANTITY}.`
+  // C07: quantity must be a positive integer 1–MAX_QUANTITY when present.
+  if (item.quantity !== null &&
+      (!Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > MAX_QUANTITY)) {
+    errors.quantity = `Quantity must be a whole number between 1 and ${MAX_QUANTITY}.`
   }
-  if (item.unitPriceSen !== null && (item.unitPriceSen < 0 || item.unitPriceSen > MAX_SEN)) {
+  // C07: monetary fields must be non-negative integers within limits.
+  if (item.unitPriceSen !== null &&
+      (!Number.isInteger(item.unitPriceSen) || item.unitPriceSen < 0 || item.unitPriceSen > MAX_SEN)) {
     errors.unitPriceSen = 'Unit price is out of range.'
   }
-  if (item.lineTotalSen !== null && (item.lineTotalSen < 0 || item.lineTotalSen > MAX_SEN)) {
+  if (item.lineTotalSen !== null &&
+      (!Number.isInteger(item.lineTotalSen) || item.lineTotalSen < 0 || item.lineTotalSen > MAX_SEN)) {
     errors.lineTotalSen = 'Line total is out of range.'
   }
   return errors
@@ -99,110 +104,144 @@ export function validateDraft(draft) {
   const itemErrors = {}
   const warnings = []
 
-  // Required names + per-item validation (at least one item with content).
+  // B03: ONE meaningfulItems collection used for validation, subtotal
+  // calculation and payload construction (empty placeholders excluded
+  // consistently everywhere).
   const meaningfulItems = draft.items.filter(
     (i) => i.name.trim() || i.quantity !== null || i.unitPriceSen !== null || i.lineTotalSen !== null,
   )
-  if (meaningfulItems.length === 0) {
-    warnings.push('Add at least one item before confirming.')
-  }
+
+  // B03: currency must be MYR (never relabelled).
+  const currencyValid = draft.currency === 'MYR'
+
+  // B03: merchant length parity with the server (≤80).
+  const merchantValid = draft.merchantName.length <= 80
+
+  // B03: item count parity with the server (1–100 after filtering).
+  const itemCountValid = meaningfulItems.length >= 1 && meaningfulItems.length <= 100
+
+  // Per-item validation: every meaningful item must be valid AND complete —
+  // unknown (null) quantity/price/line blocks READY with field errors.
   for (const item of draft.items) {
     const hasContent = item.name.trim() || item.quantity !== null ||
       item.unitPriceSen !== null || item.lineTotalSen !== null
-    if (hasContent) {
-      const errors = validateItem(item)
-      if (Object.keys(errors).length > 0) itemErrors[item.id] = errors
-      warnings.push(...itemLineWarnings(item))
-    }
+    if (!hasContent) continue
+    const errors = validateItem(item)
+    if (item.quantity === null) errors.quantity = 'Quantity is required.'
+    if (item.unitPriceSen === null) errors.unitPriceSen = 'Unit price is required.'
+    if (item.lineTotalSen === null) errors.lineTotalSen = 'Line total is required.'
+    if (Object.keys(errors).length > 0) itemErrors[item.id] = errors
+    warnings.push(...itemLineWarnings(item))
   }
+  const itemsValid = Object.keys(itemErrors).length === 0
 
-  // Required financial values must be resolved (null = unresolved).
+  // B03: all six financial fields must be valid bounded integers; all except
+  // rounding non-negative.
   const FIELD_LABELS = [
-    ['subtotalSen', 'subtotal'],
-    ['taxSen', 'tax'],
-    ['serviceChargeSen', 'service charge'],
-    ['discountSen', 'discount'],
-    ['roundingAdjustmentSen', 'rounding adjustment'],
-    ['totalSen', 'receipt total'],
+    ['subtotalSen', 'subtotal', false],
+    ['taxSen', 'tax', false],
+    ['serviceChargeSen', 'service charge', false],
+    ['discountSen', 'discount', false],
+    ['roundingAdjustmentSen', 'rounding adjustment', true],
+    ['totalSen', 'receipt total', false],
   ]
-  const missing = FIELD_LABELS.filter(([key]) => draft[key] === null).map(([, label]) => label)
-  if (missing.length > 0) {
-    warnings.push(`Unresolved: ${missing.join(', ')} — fill in every amount (use the "is 0" control for absent charges).`)
-  }
-
-  // Safe-arithmetic sanity on the parts.
-  const partsInvalid = FIELD_LABELS.some(([key]) => {
+  let missingAmounts = false
+  let amountsValid = true
+  FIELD_LABELS.forEach(([key, label, allowNegative]) => {
     const v = draft[key]
-    return v !== null && (!Number.isSafeInteger(v) || Math.abs(v) > MAX_SEN)
+    if (v === null) {
+      warnings.push(`Unresolved: ${label} — fill in every amount (use the "is 0" control for absent charges).`)
+      missingAmounts = true
+      amountsValid = false
+    }
+    if (v !== null && (!Number.isSafeInteger(v) || Math.abs(v) > MAX_SEN)) {
+      warnings.push(`${label} is outside the supported range.`)
+      amountsValid = false
+    }
+    if (v !== null && !allowNegative && v < 0) {
+      warnings.push(`${label} cannot be negative.`)
+      amountsValid = false
+    }
   })
-  if (partsInvalid) warnings.push('One or more amounts are outside the supported range.')
+  const partsInvalid = !amountsValid && !missingAmounts // type/range problems
 
-  // A: Σ line totals vs printed subtotal (only when fully known).
+  // A: Σ line totals vs printed subtotal — computed only when every item has
+  // a line total and the subtotal is known; never silently skipped to READY
+  // (a missing subtotal is already INCOMPLETE above).
   let subtotalDiffSen = null
-  const itemsWithTotals = draft.items.filter((i) => i.lineTotalSen !== null)
-  if (draft.subtotalSen !== null && itemsWithTotals.length === draft.items.length && draft.items.length > 0) {
-    const itemSum = draft.items.reduce((acc, i) => acc + i.lineTotalSen, 0)
-    if (!Number.isSafeInteger(itemSum)) {
-      warnings.push('Item totals are too large to verify automatically.')
-    } else {
+  if (draft.subtotalSen !== null && meaningfulItems.length > 0 &&
+      meaningfulItems.every((i) => i.lineTotalSen !== null)) {
+    // 6: same filtered items as validation/payload — placeholders excluded.
+    const itemSum = meaningfulItems.reduce((acc, i) => acc + i.lineTotalSen, 0)
+    if (Number.isSafeInteger(itemSum)) {
       subtotalDiffSen = itemSum - draft.subtotalSen
       if (subtotalDiffSen !== 0) {
         warnings.push(
-          `Item lines sum to ${(itemSum / 100).toFixed(2)} — differs from the printed subtotal ${(draft.subtotalSen / 100).toFixed(2)} by ${((subtotalDiffSen / 100).toFixed(2))}.`,
+          `Item lines sum to ${(itemSum / 100).toFixed(2)} — differs from the printed subtotal ${(draft.subtotalSen / 100).toFixed(2)} by ${(subtotalDiffSen / 100).toFixed(2)}.`,
         )
       }
+    } else {
+      warnings.push('Item totals are too large to verify automatically.')
     }
   }
 
-  // B: calculated total vs printed total (only when fully known).
+  // B: calculated total vs printed total (exact, integer sen).
   let calculatedTotalSen = null
   let totalDiffSen = null
-  if (!missing.length && !partsInvalid) {
-    calculatedTotalSen =
-      draft.subtotalSen + draft.taxSen + draft.serviceChargeSen - draft.discountSen + draft.roundingAdjustmentSen
-    if (calculatedTotalSen < 0) {
+  if (amountsValid) {
+    const sum = draft.subtotalSen + draft.taxSen + draft.serviceChargeSen -
+      draft.discountSen + draft.roundingAdjustmentSen
+    if (sum < 0) {
       warnings.push('The charges produce a negative total — check the discount and amounts.')
-      calculatedTotalSen = null
-    } else if (draft.totalSen !== null) {
-      totalDiffSen = calculatedTotalSen - draft.totalSen
-      if (totalDiffSen !== 0) {
-        warnings.push(
-          `Calculated total ${(calculatedTotalSen / 100).toFixed(2)} differs from the printed total ${(draft.totalSen / 100).toFixed(2)} by ${((totalDiffSen / 100).toFixed(2))}.`,
-        )
+    } else {
+      calculatedTotalSen = sum
+      if (draft.totalSen !== null) {
+        totalDiffSen = calculatedTotalSen - draft.totalSen
+        if (totalDiffSen !== 0) {
+          warnings.push(
+            `Calculated total ${(calculatedTotalSen / 100).toFixed(2)} differs from the printed total ${(draft.totalSen / 100).toFixed(2)} by ${(totalDiffSen / 100).toFixed(2)}.`,
+          )
+        }
       }
     }
   }
 
-  // Non-negative final total is required once known.
   if (draft.totalSen !== null && draft.totalSen < 0) {
     warnings.push('The receipt total cannot be negative.')
   }
 
-  // Status determination (§7).
+  // B03: explicit status determination. Checks ordered so that:
+  //   1. structural/limit violations → INVALID
+  //   2. unknown amounts/items → INCOMPLETE (resolvable, not malformed)
+  //   3. reconciliation mismatches → SUBTOTAL_MISMATCH / TOTAL_MISMATCH
+  //   4. everything holds → READY
   let status
-  if (Object.keys(itemErrors).length > 0 || partsInvalid ||
-      (draft.totalSen !== null && draft.totalSen < 0)) {
-    status = 'INVALID'
-  } else if (missing.length > 0 || meaningfulItems.length === 0) {
+  const hasUnknownAmounts = FIELD_LABELS.some(([key]) => draft[key] === null)
+  if (meaningfulItems.length === 0) {
+    // Empty draft / all placeholders: resolvable by adding items.
     status = 'INCOMPLETE'
+  } else if (!currencyValid || partsInvalid ||
+      (meaningfulItems.length > 100) ||
+      Object.keys(itemErrors).length > 0 ||
+      meaningfulItems.some((i) =>
+        i.quantity === null || i.unitPriceSen === null || i.lineTotalSen === null)) {
+    status = 'INVALID'
+  } else if (hasUnknownAmounts) {
+    status = 'INCOMPLETE'
+  } else if (draft.totalSen !== null && draft.totalSen < 0) {
+    status = 'INVALID'
   } else if (subtotalDiffSen !== null && subtotalDiffSen !== 0) {
     status = 'SUBTOTAL_MISMATCH'
-  } else if (calculatedTotalSen === null) {
-    // Negative calculated total (or unsafe parts): never confirmable.
-    status = 'INVALID'
-  } else if (totalDiffSen !== null && totalDiffSen !== 0) {
+  } else if (calculatedTotalSen === null ||
+      (draft.totalSen !== null && totalDiffSen !== null && totalDiffSen !== 0)) {
     status = 'TOTAL_MISMATCH'
   } else {
     status = 'READY'
   }
 
-  return { status, itemErrors, warnings, subtotalDiffSen, totalDiffSen, calculatedTotalSen }
+    return { status, itemErrors, warnings, subtotalDiffSen, totalDiffSen, calculatedTotalSen }
 }
 
-/**
- * Normalized Phase 4D publication payload. Returns { ok, payload, errors }.
- * Only a READY draft produces a payload; unknowns are not permitted.
- */
 export function toPublicationPayload(draft) {
   const validation = validateDraft(draft)
   if (validation.status !== 'READY') {
@@ -213,18 +252,24 @@ export function toPublicationPayload(draft) {
     payload: {
       merchantName: draft.merchantName.trim() || null,
       currency: 'MYR',
+      imagePath: draft.imagePath ?? null,
       subtotalSen: draft.subtotalSen,
       taxSen: draft.taxSen,
       serviceChargeSen: draft.serviceChargeSen,
       discountSen: draft.discountSen,
       roundingAdjustmentSen: draft.roundingAdjustmentSen,
       totalSen: draft.totalSen,
-      items: draft.items.map((item) => ({
-        name: item.name.trim(),
-        quantity: item.quantity,
-        unitPriceSen: item.unitPriceSen,
-        lineTotalSen: item.lineTotalSen,
-      })),
+      // R06: empty placeholder items excluded consistently (same rule as
+      // validateDraft's meaningfulItems); READY guarantees completeness.
+      items: draft.items
+        .filter((i) => i.name.trim() || i.quantity !== null ||
+                i.unitPriceSen !== null || i.lineTotalSen !== null)
+        .map((item) => ({
+          name: item.name.trim(),
+          quantity: item.quantity,
+          unitPriceSen: item.unitPriceSen,
+          lineTotalSen: item.lineTotalSen,
+        })),
     },
   }
 }

@@ -79,3 +79,13 @@ Gemini via Edge Function only, Vercel, Vitest, ESLint.
 - Confirm no new dependencies without justification.
 - Confirm no secrets and no schema changes outside migrations.
 - Run `npm run lint && npm test && npm run build` before approving.
+
+
+## Quality-gate process rule (mandatory — added Phase 4D rev 2)
+
+**Any code modification after a lint, test or build run invalidates those
+results.** All three checks (`npm run lint`, `npm test`, `npm run build`)
+must be re-executed against the FINAL implementation state — after the last
+file edit — before completion is reported. Never report gate results from an
+earlier code state. (This rule was added after the Phase 4D undefined-variable
+regression escaped because final wiring edits post-dated the last gate run.)

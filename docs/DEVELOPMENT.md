@@ -41,3 +41,16 @@
 - Auth note: the function verifies tokens via the Auth REST endpoint
   (`GET /auth/v1/user`) rather than the JS SDK (esm.sh SDK auth failed in
   Deno runtime — kept as a documented workaround).
+
+
+## Receipt publication (Phase 4D)
+
+- Leader confirms an edited READY draft → "Publish receipt to the room" →
+  `receiptService.publishReceipt(roomId, payload)` → RPC `publish_receipt`
+  (migration 00010) re-validates everything server-side, persists receipt +
+  items atomically and moves the room to SELECTING.
+- Members read the published receipt via RLS-protected selects; the leader's
+  local draft is cleared only after the server confirms persistence.
+- Publication failure preserves the draft with the server's error message.
+- Duplicate publication is impossible (unique active-receipt index + RPC
+  check).

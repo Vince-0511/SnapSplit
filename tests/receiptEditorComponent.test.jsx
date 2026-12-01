@@ -107,7 +107,9 @@ describe('ReceiptEditor component interactions (Phase 4C)', () => {
     const input = screen.getByLabelText('Tax (RM)')
     await user.type(input, '1.234')
     expect(screen.getAllByText(/at most two decimals/i).length).toBeGreaterThan(0)
-    expect(h.calls.amounts.filter(([k]) => k === 'taxSen')).toHaveLength(0)
+    // R03: invalid text commits null (unresolved) — confirmation centrally
+    // invalidated because null blocks READY.
+    expect(h.calls.amounts.filter(([k]) => k === 'taxSen').at(-1)).toEqual(['taxSen', null])
   })
 
   it("the 'This is 0' control commits an explicit zero", async () => {
@@ -220,7 +222,7 @@ describe('B-BUG: signed rounding adjustment input', () => {
     const input = screen.getByRole('textbox', { name: 'Discount (RM)' })
     await user.type(input, '-')
     await user.type(input, '5')
-    // Negative attempts never commit; discount stays unknown (null).
-    expect(calls.amounts.filter(([k]) => k === 'discountSen' && calls.amounts.at(-1)[1] === null)).toHaveLength(1)
+    // R03: invalid text commits null (unresolved) — discount stays unknown.
+    expect(calls.amounts.filter(([k]) => k === 'discountSen').at(-1)).toEqual(['discountSen', null])
   })
 })

@@ -10,13 +10,13 @@
  *  - Any edit invalidates leader confirmation.
  */
 
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toEditableDraft, createEmptyDraft, createEmptyItem, validateDraft } from '../utils/receiptEditor'
 
 export function useReceiptDraft(roomId) {
   const [draft, setDraft] = useState(null)
   const [confirmed, setConfirmed] = useState(false)
-  const [scanSeq, setScanSeq] = useState(0) // monotonic scan-response sequence
+  const scanSeq = useRef(0) // monotonic scan-response sequence (sync reads)
   const [draftRoomId, setDraftRoomId] = useState(roomId)
 
   // §8: cross-room isolation — reset the whole draft when the room changes.
@@ -26,26 +26,26 @@ export function useReceiptDraft(roomId) {
     setDraftRoomId(roomId)
     setDraft(null)
     setConfirmed(false)
-    setScanSeq((n) => n + 1) // invalidate in-flight scans for the old room
   }
 
   /** Load an AI extraction. Stale responses are dropped via the sequence. */
   const loadFromScan = useCallback((extractionDraft, seq) => {
-    if (seq !== scanSeq) return false // stale response — discard
+    if (seq !== scanSeq.current) return false // stale response — discard
     setDraft(toEditableDraft(extractionDraft))
     setConfirmed(false)
     return true
   }, [scanSeq])
 
-  /** Begin a scan: returns the sequence to hand back with the response. */
+  /** Begin a scan: returns the sequence to hand back with the response.
+   *  Ref-based so the returned value is always current (no stale closures). */
   const startScan = useCallback(() => {
-    setScanSeq((n) => n + 1)
-    return scanSeq + 1
-  }, [scanSeq])
+    scanSeq.current += 1
+    return scanSeq.current
+  }, [])
 
   /** Manual entry: empty draft, no scan response involved. */
   const startManualEntry = useCallback(() => {
-    setScanSeq((n) => n + 1)
+    scanSeq.current += 1
     setDraft(createEmptyDraft())
     setConfirmed(false)
   }, [])
@@ -90,7 +90,7 @@ export function useReceiptDraft(roomId) {
   const clearDraft = useCallback(() => {
     setDraft(null)
     setConfirmed(false)
-    setScanSeq((n) => n + 1)
+    scanSeq.current += 1
   }, [])
 
   const validation = draft ? validateDraft(draft) : null

@@ -25,11 +25,14 @@ function AmountInput({ label, value, onChange, error, hint, signed = false }) {
     setText(displayed)
   }
   function commit(next) {
-    // Allow the lone minus as an intermediate typing state.
+    // R03: invalid text sets the field to null (unresolved) with the error
+    // shown — the previous valid value is NOT retained, and confirmation/
+    // publication are centrally blocked because null prevents READY.
     setText(next)
     const parsed = parseRMInput(next, { allowNegative: signed })
     if (!parsed.ok) {
       setLocalError(parsed.error)
+      onChange(null)
       return
     }
     setLocalError(null)
@@ -84,17 +87,29 @@ function ItemRow({ item, errors, onChange, onRemove, canRemove }) {
   function commitQuantity(next) {
     setQtyText(next)
     const parsed = parseQuantityInput(next)
-    if (parsed.ok) onChange({ quantity: parsed.quantity })
+    if (!parsed.ok) {
+      onChange({ quantity: null }) // R03: invalid → unresolved → blocks READY
+      return
+    }
+    onChange({ quantity: parsed.quantity })
   }
   function commitUnit(next) {
     setUnitText(next)
     const parsed = parseRMInput(next)
-    if (parsed.ok) onChange({ unitPriceSen: parsed.sen })
+    if (!parsed.ok) {
+      onChange({ unitPriceSen: null }) // R03
+      return
+    }
+    onChange({ unitPriceSen: parsed.sen })
   }
   function commitLine(next) {
     setLineText(next)
     const parsed = parseRMInput(next)
-    if (parsed.ok) onChange({ lineTotalSen: parsed.sen })
+    if (!parsed.ok) {
+      onChange({ lineTotalSen: null }) // R03
+      return
+    }
+    onChange({ lineTotalSen: parsed.sen })
   }
 
   return (
@@ -157,7 +172,8 @@ const STATUS_META = {
 
 export default function ReceiptEditor({
   draft, validation, confirmed, previewUrl,
-  onMerchant, onAmount, onAddItem, onRemoveItem, onItem, onConfirm,
+  onMerchant, onAmount, onAddItem, onRemoveItem, onItem, onConfirm, onPublish,
+  publishing = false,
 }) {
   // The confirmation lives in the draft store (reset on any edit); the
   // checkbox is a controlled input over that state — never local.
@@ -277,9 +293,25 @@ export default function ReceiptEditor({
           <ShieldCheck aria-hidden="true" className="size-4" />
           Confirm receipt for the room
         </Button>
+        {confirmed && validation.status === 'READY' && (
+          <div className="mt-4 rounded-xl bg-primary-soft p-3">
+            <p className="text-sm font-medium text-primary-dark">
+              Ready to publish. Publication makes this receipt visible to every
+              room participant and cannot be freely undone.
+            </p>
+            <Button className="mt-2" size="lg" onClick={onPublish} disabled={publishing}
+              aria-label="Publish receipt to the room">
+              {publishing ? 'Publishing…' : 'Publish receipt to the room'}
+            </Button>
+            <p className="mt-2 text-xs text-ink-secondary">
+              {publishing
+                ? 'Publishing — do not close this page.'
+                : 'This persists the receipt server-side for all participants.'}
+            </p>
+          </div>
+        )}
         <p className="mt-2 text-xs text-ink-secondary">
-          Publishing to participants is connected in Phase 4D — confirming here
-          only locks this draft for review. Any edit resets the confirmation.
+          Any edit resets the confirmation.
         </p>
       </Card>
     </div>

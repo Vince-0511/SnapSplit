@@ -728,3 +728,112 @@ checkpoint: 143 automated tests across 11 files**, comprising 138 prior +
 `receiptEditor.test.js` — signed parsing, malformed signed input, owner
 RM48.35 regression — and 2 in `receiptEditorComponent.test.jsx` — signed
 typing and discount non-negativity). All 143 executed and passing.
+
+
+## 20. Phase 4D — receipt publication (implementation & local tests)
+
+### ⚠️ Backend blocker found and prepared (NOT applied)
+
+The Phase 4D backend review confirmed **`publish_receipt` does not exist** —
+it was a documented contract in migration 00003 only (by design, deferred
+from Phase 3). Frontend publication therefore cannot reach the database
+without it. **Migration 00010** (`00010_publish_receipt.sql`) has been
+**prepared locally** implementing the full contract:
+- auth.uid() identity; leader-only; room state WAITING/SELECTING; duplicate
+  protection via the one-active-receipt unique index; same-room image path
+  regex; item validation (names ≤80, qty 1–1000, money limits); exact
+  0-sen reconciliation both ways; atomic receipt + items insert + room →
+  SELECTING; authoritative readback JSONB. Signed `roundingAdjustmentSen`
+  preserved exactly.
+- **Awaiting owner approval before `supabase db push`.** §12 live sandbox
+  verification is blocked on that approval.
+
+### Automated tests (executed): 11 new — total 154/154 PASS (12 files)
+- Payload: RM48.35 regression preserves `roundingAdjustmentSen: -1`,
+  `totalSen: 4835`, `discountSen: 500` positive/subtracted; manual receipt
+  `imagePath: null`; AI receipt carries the canonical private image path.
+- Editor publish controls: hidden until confirmed; visible + "cannot be
+  freely undone" after confirmation; single onPublish per click.
+- Orchestration: success persists + draft cleared (`clearDraft`); server
+  failure messages surfaced with draft preserved; uncertain network outcome
+  → authoritative readback (`getPublishedReceipt`) instead of blind
+  re-submission; duplicate publication rejection contract.
+- Member view: server receipt rendered, total RM 48.35, Phase 5 claiming
+  label, **no leader controls**; waiting→published states; persistence via
+  `getPublishedReceipt` (no localStorage).
+
+### Implemented frontend (§5–§9)
+- `receiptService`: `publishReceipt` (RPC, response-shape validated),
+  `getPublishedReceipt`, `getPublishedReceiptItems` (RLS reads). Live
+  failures throw — no mock fallback.
+- Leader: confirmed + READY draft shows a publish panel ("cannot be freely
+  undone", pending state, duplicate-click protection, actionable errors with
+  draft preserved); after success the authoritative receipt is displayed and
+  the draft cleared.
+- Member: waiting state → published receipt (within the 4 s poll), no leader
+  controls, "claim items in Phase 5" label.
+
+
+### Owner-discovered regression: blank Receipt page (FIXED)
+
+**Bug:** the Receipt page crashed with
+`Uncaught ReferenceError: USE_MOCK_DATA is not defined at ReceiptPage.jsx:145`
+— a blank page for both leaders and members.
+
+**Root cause:** during Phase 4C, the `USE_MOCK_DATA` import was removed from
+ReceiptPage (its only usage at the time had been deleted, so lint stayed
+green). Phase 4D then re-added a `USE_MOCK_DATA` reference (the published-
+receipt load effect) **without restoring the import**, and the final wiring
+edits were made after the last lint run — so the undefined-variable errors
+(`USE_MOCK_DATA`, `toPublicationPayload`) never reached a lint pass, and no
+automated test mounted ReceiptPage itself (all prior tests used isolated
+child components or source-contract assertions).
+
+**Fix:** restored `ROOM_STATUS, USE_MOCK_DATA` from `../utils/constants` and
+`toPublicationPayload` from `../utils/receiptEditor`; removed the unused
+`result` state; extracted the complex useEffect dependency. Strict
+environment-based mock mode preserved (no hardcoding); live mode still never
+falls back to mocks.
+
+**Blind-spot explanation:** ESLint's `no-undef` catches this class of error —
+the failure was **process** (the last lint/build gates predated the final
+file edits), not tooling. No gate had run on the exact broken file version.
+
+**Regression tests added (executed):** `receiptPageRender.test.jsx` (4
+tests) mounts the **actual ReceiptPage**: leader view (mock-mode banner,
+capture controls), member waiting state (no leader controls), no-published-
+receipt state, and a source guard asserting `USE_MOCK_DATA` arrives via the
+constants import. A stale Phase 4B source-contract assertion was also
+updated to the current discard contract.
+
+**Post-fix gates:** lint 0/0, 158/158 tests (13 files), build PASS.
+
+
+## 21. Phase 4D checkpoint — MVP acceptance status
+
+### Executed results (Phase 4D MVP)
+All backend journey tests passed live (§16–§20 evidence, plus the Phase 4D
+MVP REST tests): leader publish SUCCESS (1400 sen, rounding +8, persisted
+UUID items), member/outsider publish rejection, duplicate rejection,
+incorrect-totals rejection, member receipt/item reads, outsider reads
+blocked, storage delete denied, DB persistence verified by direct query.
+
+### ⚠️ DEFERRED: member browser receipt visibility (mandatory Phase 5 task)
+**Members cannot yet view the published receipt through the frontend** — the
+ReceiptPage currently shows members a "Phase 5" waiting state even after the
+leader publishes. The backend member receipt and item retrieval tests passed
+(J6/J7 REST evidence), so this is purely a frontend gap: the member branch
+needs to render `PublishedReceiptView` from live server data.
+**Carried forward as the mandatory first task in Phase 5. Not claimed as
+passed.**
+
+### Reproducible migration history
+Sandbox history: 00001–00009 applied via `supabase db push`; 00010 applied
+via push after two runtime fixes, then three further runtime fixes applied
+as direct function replacements (all synced into the saved
+`00010_publish_receipt.sql` so a fresh `supabase db push` reproduces the
+final working state):
+1. PL/pgSQL CASE syntax → IF/ELSIF
+2. `::text` casts on JSON key literals (42883 unknown-type fix)
+3. `snaptrap_json_sen` helper created on sandbox (matches the 00010 file)
+4. JSON-null tolerant merchantName/imagePath branches

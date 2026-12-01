@@ -6,11 +6,15 @@ import Button from '../components/common/Button'
 import Card from '../components/common/Card'
 import LoadingSpinner from '../components/common/LoadingSpinner'
 import ReceiptEditor from '../components/receipt/ReceiptEditor'
+import PublishedReceiptView from '../components/receipt/PublishedReceiptView'
 import { useReceiptDraft } from '../hooks/useReceiptDraft'
+import { toPublicationPayload } from '../utils/receiptEditor'
 import { useRoom } from '../hooks/useRoom'
 import { extractReceipt } from '../services/aiService'
-import { uploadReceiptImage } from '../services/receiptService'
-import { ROOM_STATUS } from '../utils/constants'
+import {
+  uploadReceiptImage, publishReceipt, getPublishedReceipt, getPublishedReceiptItems,
+} from '../services/receiptService'
+import { ROOM_STATUS, USE_MOCK_DATA } from '../utils/constants'
 import {
   prepareReceiptImage, createPreviewUrl, revokePreviewUrl, RECEIPT_IMAGE_RULES,
 } from '../utils/receiptImage'
@@ -39,7 +43,11 @@ function ReceiptPage() {
   const [error, setError] = useState(null)
   const [convertedNotice, setConvertedNotice] = useState(false)
   const [uploadedPath, setUploadedPath] = useState(null) // retry without re-upload
-  const [result, setResult] = useState(null) // final scan response (preview data)
+  const [publishPhase, setPublishPhase] = useState('idle') // idle|publishing|published|error
+  const publishPhaseRef = useRef('idle')
+  useEffect(() => { publishPhaseRef.current = publishPhase }, [publishPhase])
+  const [publishError, setPublishError] = useState(null)
+  const [published, setPublished] = useState(null) // authoritative server receipt
   const draftStore = useReceiptDraft(room?.id ?? null)
   const cameraInputRef = useRef(null)
   const galleryInputRef = useRef(null)
@@ -47,6 +55,21 @@ function ReceiptPage() {
 
   // §8: revoke object URLs when replaced or on unmount.
   useEffect(() => () => revokePreviewUrl(previewUrl), [previewUrl])
+
+  // C13: reset ALL publication state when the room identity changes — old
+  // responses can never overwrite the new room's state.
+  const pubRoomRef = useRef(room?.id ?? null)
+  useEffect(() => {
+    const currentRoomId = room?.id ?? null
+    if (pubRoomRef.current !== currentRoomId) {
+      pubRoomRef.current = currentRoomId
+      pubSeq.current += 1 // invalidate in-flight publication responses
+      opTokenRef.current += 1 // R07: invalidate ALL in-flight operations
+      setPublished(null)
+      setPublishPhase('idle')
+      setPublishError(null)
+    }
+  }, [room?.id])
 
   // §8: warn when leaving with an unsaved draft.
   useEffect(() => {
@@ -65,7 +88,6 @@ function ReceiptPage() {
   useEffect(() => {
     if (draftRoomRef.current !== roomKey) {
       draftRoomRef.current = roomKey
-      setResult(null)
       setUploadedPath(null)
       setPhase('idle')
       setFile(null)
@@ -79,7 +101,6 @@ function ReceiptPage() {
     // Reset the input so re-selecting the same file fires change again.
     event.target.value = ''
     setError(null)
-    setResult(null)
     setUploadedPath(null)
     setConvertedNotice(false)
 
@@ -102,7 +123,6 @@ function ReceiptPage() {
     revokePreviewUrl(previewUrl)
     setPreviewUrl(null)
     setError(null)
-    setResult(null)
     setUploadedPath(null)
     setPhase('idle')
   }
@@ -110,20 +130,31 @@ function ReceiptPage() {
   async function handleScan() {
     if (busy || !file) return
     setError(null)
+    const scanToken = ++opTokenRef.current
+    const roomId = currentRoomId
     try {
-      // 1–3: upload (or reuse the already-uploaded image on retry).
-      if (!uploadedPath) {
+      // C11: upload (or reuse the already-uploaded image on retry) — the
+      // returned canonical path is used IMMEDIATELY, not via async state.
+      let pathForScan = uploadedPath
+      if (!pathForScan) {
         setPhase('uploading')
-        const { imagePath } = await uploadReceiptImage(room.id, file)
+        const { imagePath } = await uploadReceiptImage(roomId, file)
+        pathForScan = imagePath
         setUploadedPath(imagePath)
       }
       // 4–6: AI extraction via the Edge Function.
       setPhase('scanning')
       const seq = draftStore.startScan()
-      const response = await extractReceipt(file, room.id, uploadedPath)
-      // §8: stale-response protection — edits/room changes outrank late scans.
-      const loaded = draftStore.loadFromScan(response.draft, seq)
-      void loaded // false = superseded by a newer interaction; skip navigation
+      const response = await extractReceipt(file, roomId, pathForScan)
+      // R07: stale guard — room change or newer op supersedes this scan.
+      if (scanToken !== opTokenRef.current || (room?.id ?? null) !== roomId) return
+      // C11/§8: stale-response protection — a newer interaction supersedes
+      // this scan; the draft only accepts the current scan's image path.
+      const accepted = draftStore.loadFromScan(
+        { ...response.draft, imagePath: pathForScan },
+        seq,
+      )
+      if (!accepted) return
       setPhase('editing')
     } catch (err) {
       setPhase('error')
@@ -132,24 +163,206 @@ function ReceiptPage() {
     }
   }
 
+  // C08: authoritative published receipt with real bounded polling — every
+  // 4 s while the tab is visible; overlapping requests prevented via an
+  // in-flight flag; stale responses rejected via a monotonic sequence;
+  // cleared on room change (C13).
+  const pubSeq = useRef(0)
+  const pubInFlight = useRef(false)
+  useEffect(() => {
+    if (USE_MOCK_DATA || !room?.id) return undefined
+    let cancelled = false
+    const roomId = room.id
+    async function load() {
+      if (pubInFlight.current) return
+      // R07: any publication token advance supersedes polling.
+      const pubToken = opTokenRef.current
+      const seq = ++pubSeq.current
+      pubInFlight.current = true
+      try {
+        const receipt = await getPublishedReceipt(roomId)
+        // R07: stale — room changed, newer op, or a publication just succeeded
+        if (cancelled || seq !== pubSeq.current || pubToken !== opTokenRef.current) return
+        if (receipt) {
+          const items = await getPublishedReceiptItems(receipt.receiptId)
+          if (cancelled || seq !== pubSeq.current) return
+          setPublished({ ...receipt, items })
+          setPublishPhase('published')
+        } else if (publishPhaseRef.current !== 'published') {
+          setPublished(null)
+        }
+      } catch (err) {
+        if (!cancelled && seq === pubSeq.current) setPublishError(err.message)
+      } finally {
+        pubInFlight.current = false
+      }
+    }
+    load() // initial fetch — waiting→published transition without refresh
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') load()
+    }, 4000)
+    return () => {
+      cancelled = true
+      clearInterval(interval)
+    }
+  }, [room?.id])
+
+  /** C10: synchronous in-flight guard against rapid duplicate submissions. */
+  const publishingRef = useRef(false)
+  /** R07: monotonically increasing operation token for stale-result rejection. */
+  const opTokenRef = useRef(0)
+  const currentRoomId = room?.id ?? null
+
+  /**
+   * R04/B05: canonical content comparison (ignores DB-generated ids).
+   * Items are compared as a MULTISET — repeated identical lines count with
+   * multiplicity; ordering is irrelevant. null and undefined are unified so
+   * RPC readbacks and DB-normalized models compare identically.
+   */
+  function itemMultiset(items) {
+    return items
+      .map((i) => JSON.stringify({
+        name: i?.name ?? null,
+        quantity: i?.quantity ?? null,
+        unitPriceSen: i?.unitPriceSen ?? null,
+        lineTotalSen: i?.lineTotalSen ?? null,
+      }))
+      .sort()
+      .join('|')
+  }
+  function receiptsMatchContent(a, b) {
+    if (!a || !b) return false
+    if ((a.merchantName ?? null) !== (b.merchantName ?? null)) return false
+    if (a.currency !== b.currency) return false
+    if ((a.imagePath ?? null) !== (b.imagePath ?? null)) return false
+    const amounts = ['subtotalSen', 'taxSen', 'serviceChargeSen', 'discountSen',
+      'roundingAdjustmentSen', 'totalSen']
+    if (!amounts.every((k) => (a[k] ?? null) === (b[k] ?? null))) return false
+    const itemsA = Array.isArray(a.items) ? a.items : []
+    const itemsB = Array.isArray(b.items) ? b.items : []
+    if (itemsA.length !== itemsB.length) return false
+    return itemMultiset(itemsA) === itemMultiset(itemsB)
+  }
+
+  /**
+   * §5/R04: publication with canonical-comparison recovery.
+   *  - Success → authoritative view, draft cleared.
+   *  - Uncertain outcome → authoritative readback:
+   *      · matching content → confirm success, clear the draft;
+   *      · different receipt → explicit conflict, draft preserved;
+   *      · no persisted receipt → draft preserved for retry.
+   */
+  async function handlePublish() {
+    // 5: synchronous duplicate guard BEFORE incrementing the token.
+    if (publishingRef.current || publishPhase === 'publishing' || !draftStore.confirmed) return
+    const token = ++opTokenRef.current
+    const roomId = room?.id ?? null // live ref read, not a captured render var
+    if (roomId === null) return
+    publishingRef.current = true
+    setPublishError(null)
+    setPublishPhase('publishing')
+    /** 5: stale-guard — token unchanged AND still the same live room. */
+    const isCurrent = () => token === opTokenRef.current && (room?.id ?? null) === roomId
+    try {
+      const payload = toPublicationPayload(draftStore.draft)
+      if (!payload.ok) {
+        setPublishPhase('idle')
+        if (isCurrent()) setPublishError(payload.errors.join(' '))
+        return
+      }
+      try {
+        const persisted = await publishReceipt(roomId, payload.payload)
+        if (!isCurrent()) return // R07: stale — room changed or newer op
+        setPublished(persisted)
+        setPublishPhase('published')
+        draftStore.clearDraft()
+        setFile(null)
+        revokePreviewUrl(previewUrl)
+        setPreviewUrl(null)
+        refresh()
+        return
+      } catch (publishErrorUnknown) {
+        // R04: uncertain outcome — authoritative readback.
+        const serverReceipt = await getPublishedReceipt(roomId)
+        if (!isCurrent()) return // R07: stale
+        if (serverReceipt) {
+          const items = await getPublishedReceiptItems(serverReceipt.receiptId)
+          if (!isCurrent()) return
+          const serverModel = { ...serverReceipt, items }
+          if (receiptsMatchContent(payload.payload, serverModel)) {
+            // Matching publication confirmed → clear the draft.
+            setPublished(serverModel)
+            setPublishPhase('published')
+            draftStore.clearDraft()
+            refresh()
+          } else {
+            // R04: conflicting receipt — do NOT claim this draft published.
+            setPublished(serverModel)
+            setPublishPhase('published')
+            setPublishError(
+              'A different receipt is already published for this room. Your unsaved draft was preserved.',
+            )
+          }
+          return
+        }
+        // No persisted receipt → draft preserved for retry.
+        if (isCurrent()) {
+          setPublishPhase('idle')
+          setPublishError(publishErrorUnknown.message)
+        }
+      }
+    } catch (err) {
+      if (isCurrent()) {
+        setPublishPhase('idle')
+        setPublishError(err.message)
+      }
+    } finally {
+      publishingRef.current = false
+    }
+  }
+
   function startManualEntry() {
-    // §5: manual mode builds a complete receipt without an image or Gemini.
+    // §5/C11: manual mode builds a complete receipt without an image or
+    // Gemini — it never inherits a previously scanned image path.
     setError(null)
+    setUploadedPath(null)
     draftStore.startManualEntry()
-    setResult(null)
     setPhase('editing')
   }
 
   // ---- Access control states ----------------------------------------------
   if (!isLeader) {
+    // §8: members see the published receipt once available; a friendly
+    // waiting state before that. No leader controls are ever rendered.
+    if (published) {
+      return <PublishedReceiptView receipt={published} isLeader={false} />
+    }
     return (
       <Card>
         <h2 className="font-semibold">Receipt</h2>
+        {publishError && (
+          <p role="alert" className="mt-1 text-sm text-error">{publishError}</p>
+        )}
         <p className="mt-1 text-sm text-ink-secondary">
           Only the leader uploads the receipt here. You&apos;ll claim your items
           in the Split tab once it&apos;s published.
         </p>
       </Card>
+    )
+  }
+
+  if (isLeader && published) {
+    // §7: one active published receipt per room — show it read-only. A
+    // publication conflict warning (B05) remains visible above it.
+    return (
+      <div className="flex flex-col gap-4">
+        {publishError && (
+          <Card className="border border-warning/30 bg-amber-50">
+            <p role="alert" className="text-sm text-warning">{publishError}</p>
+          </Card>
+        )}
+        <PublishedReceiptView receipt={published} isLeader />
+      </div>
     )
   }
 
@@ -270,6 +483,17 @@ function ReceiptPage() {
           </>
         )}
 
+        {publishError && (
+          <Card className="border border-error/30 bg-red-50">
+            <p role="alert" className="text-sm text-error">{publishError}</p>
+            <p className="mt-1 text-xs text-ink-secondary">
+              Your draft is preserved — you can retry publishing after fixing the problem.
+            </p>
+          </Card>
+        )}
+        {publishPhase === 'publishing' && (
+          <LoadingSpinner label="Publishing the receipt to the room…" />
+        )}
         {phase === 'editing' && draftStore.draft && (
           <>
             <ReceiptEditor
@@ -282,12 +506,9 @@ function ReceiptPage() {
               onAddItem={draftStore.addItem}
               onRemoveItem={draftStore.removeItem}
               onItem={draftStore.updateItem}
-              onConfirm={() => {
-                // Phase 4D connects the publication RPC; for now record the
-                // confirmed draft visibly and keep it in room-scoped memory.
-                draftStore.confirm()
-                alert('Receipt draft confirmed — publishing to participants arrives in Phase 4D.')
-              }}
+              onConfirm={() => draftStore.confirm()}
+              onPublish={handlePublish}
+              publishing={publishPhase === 'publishing'}
             />
             <div className="flex flex-wrap gap-2">
               <Button variant="ghost" onClick={refresh}>Refresh room</Button>

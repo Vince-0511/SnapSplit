@@ -5,6 +5,9 @@
 
 import { USE_MOCK_DATA } from '../utils/constants'
 import { supabase } from '../lib/supabase'
+import {
+  normalizeReceiptRow, normalizeItemRows, normalizePublishReadback,
+} from '../utils/receiptModel'
 import { sampleReceipt, sampleReceiptItems } from '../mocks/sampleReceipt'
 
 const NOT_LIVE = 'receiptService: live Supabase is not connected yet (Phase 3).'
@@ -106,11 +109,81 @@ export async function uploadReceiptImage(roomId, file) {
   return { imagePath: `receipts/${storagePath}` }
 }
 
-/** Save the leader-reviewed receipt and publish it to the room (live in Phase 3). */
-export async function publishReceipt(_roomId, _reviewedReceipt) {
+/**
+ * Publish the leader-confirmed receipt (Phase 4D, migration 00010 RPC).
+ * The server independently re-validates everything; failures throw with
+ * the server's actionable message. Never falls back to mock data live.
+ * @returns the authoritative persisted receipt incl. items.
+ */
+export async function publishReceipt(roomId, payload) {
   if (USE_MOCK_DATA) {
     await delay()
-    return { ...sampleReceipt, status: 'published' }
+    return { ...sampleReceipt, status: 'published', items: sampleReceiptItems }
   }
-  throw new Error(NOT_LIVE)
+  if (!roomId || !payload) {
+    throw new Error('Missing room or receipt payload for publication.')
+  }
+  try {
+    const { data, error } = await supabase.rpc('publish_receipt', {
+      p_room_id: roomId,
+      p_receipt: payload,
+    })
+    if (error) throw error
+    // C09: normalize + validate the authoritative readback (room identity
+    // verified; undefined monetary values never rendered as zero).
+    const normalized = normalizePublishReadback(data, roomId)
+    if (!normalized) {
+      throw new Error('The receipt publication returned an unexpected result. Please refresh.')
+    }
+    return normalized
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith('The receipt publication')) throw err
+    throw new Error(err?.message ?? 'Receipt publication failed. Please try again.', { cause: err })
+  }
+}
+
+/**
+ * Read the room's published receipt (RLS: members only). Null when the
+ * leader has not published one yet.
+ */
+export async function getPublishedReceipt(roomId) {
+  if (USE_MOCK_DATA) {
+    await delay()
+    return sampleReceipt
+  }
+  try {
+    const { data, error } = await supabase
+      .from('receipts')
+      .select(`id, room_id, merchant_name, image_path, currency, status,
+               subtotal_sen, tax_sen, service_charge_sen, discount_sen,
+               rounding_adjustment_sen, total_sen`)
+      .eq('room_id', roomId)
+      .eq('status', 'published')
+      .maybeSingle()
+    if (error) throw error
+    // C09: normalize the snake_case row into the canonical model.
+    return normalizeReceiptRow(data)
+  } catch (err) {
+    throw new Error(err?.message ?? 'Could not load the receipt.', { cause: err })
+  }
+}
+
+/** Read the published receipt's line items (RLS: members only). */
+export async function getPublishedReceiptItems(receiptId) {
+  if (USE_MOCK_DATA) {
+    await delay()
+    return sampleReceiptItems
+  }
+  try {
+    const { data, error } = await supabase
+      .from('receipt_items')
+      .select('id, name, quantity, unit_price_sen, line_total_sen')
+      .eq('receipt_id', receiptId)
+      .order('created_at')
+    if (error) throw error
+    // C09: normalize into canonical item shape with stable persisted ids.
+    return normalizeItemRows(data)
+  } catch (err) {
+    throw new Error(err?.message ?? 'Could not load the receipt items.', { cause: err })
+  }
 }

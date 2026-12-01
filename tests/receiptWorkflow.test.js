@@ -161,7 +161,7 @@ describe('room-scoped draft isolation (Phase 4B §8)', () => {
     const fs = await import('node:fs')
     const src = fs.readFileSync('src/pages/ReceiptPage.jsx', 'utf8')
     expect(src).toContain('draftRoomRef') // room-scoped draft tracking
-    expect(src).toContain('setResult(null)') // discard on room change
+    expect(src).toContain('setPhase(\'idle\')') // discard resets the phase
     expect(src).toContain('beforeunload') // unsaved-draft warning
     expect(src).toContain('uploadedPath') // retry without re-upload
   })

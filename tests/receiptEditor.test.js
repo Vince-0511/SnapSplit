@@ -4,7 +4,7 @@ import {
 } from '../src/utils/moneyInput'
 import {
   createEmptyDraft, createEmptyItem, toEditableDraft,
-  validateItem, validateDraft, toPublicationPayload, itemLineWarnings,
+  validateDraft, toPublicationPayload, itemLineWarnings,
 } from '../src/utils/receiptEditor'
 
 /**
@@ -146,7 +146,9 @@ describe('validateDraft — statuses', () => {
   it('INCOMPLETE when required amounts are unknown (null)', () => {
     const d = { ...readyDraft(), taxSen: null, totalSen: null }
     expect(validateDraft(d).status).toBe('INCOMPLETE')
-    expect(validateDraft(d).warnings.join(' ')).toMatch(/Unresolved: tax, receipt total/)
+    const w = validateDraft(d).warnings.join(' ')
+    expect(w).toMatch(/Unresolved: tax/)
+    expect(w).toMatch(/Unresolved: receipt total/)
   })
 
   it('INCOMPLETE with no meaningful items', () => {
