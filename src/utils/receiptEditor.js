@@ -133,7 +133,6 @@ export function validateDraft(draft) {
     if (Object.keys(errors).length > 0) itemErrors[item.id] = errors
     warnings.push(...itemLineWarnings(item))
   }
-  const itemsValid = Object.keys(itemErrors).length === 0
 
   // B03: all six financial fields must be valid bounded integers; all except
   // rounding non-negative.
@@ -220,7 +219,7 @@ export function validateDraft(draft) {
   if (meaningfulItems.length === 0) {
     // Empty draft / all placeholders: resolvable by adding items.
     status = 'INCOMPLETE'
-  } else if (!currencyValid || partsInvalid ||
+  } else if (!currencyValid || !merchantValid || !itemCountValid || partsInvalid ||
       (meaningfulItems.length > 100) ||
       Object.keys(itemErrors).length > 0 ||
       meaningfulItems.some((i) =>

@@ -48,6 +48,7 @@ function ReceiptPage() {
   useEffect(() => { publishPhaseRef.current = publishPhase }, [publishPhase])
   const [publishError, setPublishError] = useState(null)
   const [published, setPublished] = useState(null) // authoritative server receipt
+  const opTokenRef = useRef(0) // R07: monotonic operation token
   const draftStore = useReceiptDraft(room?.id ?? null)
   const cameraInputRef = useRef(null)
   const galleryInputRef = useRef(null)
@@ -210,7 +211,6 @@ function ReceiptPage() {
   /** C10: synchronous in-flight guard against rapid duplicate submissions. */
   const publishingRef = useRef(false)
   /** R07: monotonically increasing operation token for stale-result rejection. */
-  const opTokenRef = useRef(0)
   const currentRoomId = room?.id ?? null
 
   /**

@@ -4,7 +4,6 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { AuthProvider } from '../src/contexts/AuthContext'
 import ReceiptPage from '../src/pages/ReceiptPage'
-import { RoomProvider } from '../src/contexts/RoomContext'
 
 /**
  * Phase 4D rev 2 (C14): behavioural ReceiptPage tests with CONTROLLED

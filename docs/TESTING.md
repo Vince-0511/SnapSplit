@@ -837,3 +837,67 @@ final working state):
 2. `::text` casts on JSON key literals (42883 unknown-type fix)
 3. `snaptrap_json_sen` helper created on sandbox (matches the 00010 file)
 4. JSON-null tolerant merchantName/imagePath branches
+
+
+## 22. Phase 5A — member receipt visibility + item claiming (executed)
+
+### Member receipt visibility (mandatory carry-forward — RESOLVED)
+Mounted component tests (`memberVisibility.test.jsx`) verify members see the
+published receipt automatically via the 4-second poll (no leader controls),
+and the waiting state before publication. Backend evidence: Phase 4D REST
+tests J6/J7. **Member browser journey still requires owner Chrome/Incognito
+verification** (IAB controlled-input artifact blocks automated browser join —
+documented IAB limitation, not a code defect).
+
+### Item claiming (executed live via REST on sandbox)
+| Test | Result |
+|---|---|
+| Leader claims individual item (claim_item) | PASS — allocation persisted |
+| Over-allocation rejected (share_item on fully-claimed item) | PASS — "Not enough units left: 0 available" |
+| Shared portion created (share_item, 3 units) | PASS — portion + Alice weight 1 |
+| Member joins shared portion (join_share) | PASS — Bob + Carol weight 1 each |
+| Duplicate join rejected | PASS — "You have already joined this portion" |
+| Release own claim (release_share) | PASS — Bob removed (3→2 sharers) |
+| Outsider allocations read | PASS — `[]` (RLS blocks) |
+| Member allocations read | PASS — sees all room allocations |
+| Duplicate protection in UI | PASS — SplitPage pending guard (automated) |
+
+No new migrations needed — existing RPCs (claim_item, share_item, join_share,
+release_share from migration 00003) were already applied and live.
+
+### Automated tests (executed): 7 new — total 188/188 PASS (19 files)
+- `allocateEqual.test.js` (5): deterministic remainder distribution —
+  2500/3 = [834, 833, 833]; exact conservation across inputs; edge cases.
+- `memberVisibility.test.jsx` (2): member published-receipt visibility via
+  poll; waiting state before publication.
+- `receiptPublishIsolation.test.jsx` (2): rapid duplicate publish clicks;
+  room-change during pending publication (old result never renders).
+
+### Limitations
+- Browser-driven member join blocked by the IAB controlled-input artifact
+  (documented); owner Chrome/Incognito verification of the member join →
+  published receipt → split flow is the acceptance path.
+- Personal food subtotal is an estimate (excludes receipt-level adjustments,
+  as labelled in the UI). Bill locking and final payables are Phase 5B.
+
+
+### Owner manual acceptance (Phase 5A) — 12/12 PASS
+
+**Performed by the project owner** (Chrome + Incognito, independent
+sessions). **The Phase 4D deferred member receipt visibility issue is now
+RESOLVED** — verified live in the owner's Incognito session.
+
+| # | Test | Result (owner) |
+|---|---|---|
+| 1 | Room creation and member joining | PASS |
+| 2 | Receipt entry, confirmation and publication | PASS |
+| 3 | Member receipt visibility | PASS |
+| 4 | Live Split page | PASS |
+| 5 | Individual item claiming | PASS |
+| 6 | Multiple quantity claiming | PASS |
+| 7 | Shared item claiming | PASS |
+| 8 | Correct food subtotals (Alice RM32.00, Bob RM36.00) | PASS |
+| 9 | Claim release and reclaim | PASS |
+| 10 | Cross-browser synchronization | PASS |
+| 11 | Refresh persistence | PASS |
+| 12 | Full allocation without exceeding quantities | PASS |

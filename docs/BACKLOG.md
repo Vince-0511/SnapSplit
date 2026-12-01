@@ -22,7 +22,8 @@ deadline; revisit after submission.
 - Performance: bundle splitting (296 KB main chunk), lazy route loading.
 
 ## Product polish
-- Item claiming UI (Phase 5) — allocations, portions, sharing controls.
+- ~~Item claiming UI (Phase 5) — allocations, portions, sharing controls~~
+  **RESOLVED in Phase 5A** (owner-verified 12/12).
 - Bill locking and DuitNow payment settlement (Phase 5).
 - Payment proof upload and leader verification UI.
 - Receipt editing after publication (currently immutable once published).

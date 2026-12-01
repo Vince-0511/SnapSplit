@@ -10,7 +10,7 @@
  *  - Any edit invalidates leader confirmation.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { toEditableDraft, createEmptyDraft, createEmptyItem, validateDraft } from '../utils/receiptEditor'
 
 export function useReceiptDraft(roomId) {
