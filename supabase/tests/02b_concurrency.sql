@@ -1,0 +1,31 @@
+-- ==========================================================================
+-- TEST FILE: 02b_concurrency.sql (rev 4 — restored procedure file)
+-- Two-SESSION concurrency tests. Cannot run inside a single psql session.
+-- STATUS: PREPARED PROCEDURE, NOT EXECUTED (see docs/TESTING.md §4).
+-- ==========================================================================
+
+-- Scenario A: concurrent claim of the LAST unit of an item.
+-- ----------------------------------------------|-----------------------------
+-- SESSION 1                                     | SESSION 2
+-- begin;                                        | begin;
+-- select public.claim_item(<room>,              |
+--        <item_with_1_unit_left>, 1);           |
+--   → SUCCEEDS, holds room advisory lock        |
+--                                               | select public.claim_item(<room>,
+--                                               |        <same_item>, 1);
+--                                               |   → BLOCKS on the advisory lock
+-- commit;                                       |
+--                                               |   → UNBLOCKS, raises
+--                                               |   'Not enough units left: 0 available'
+--                                               | rollback;
+--
+-- EXPECTED: exactly one claim succeeds; SUM(portions) never exceeds the
+-- item quantity. Rollback in session 1 instead of commit gives the same
+-- outcome with roles swapped.
+
+-- Scenario B: concurrent duplicate join.
+-- SESSION 1: select * from public.join_room('<CODE>', 'Sam');
+-- SESSION 2: select * from public.join_room('<CODE>', 'Sam');
+-- (simultaneously) EXPECTED: one returns out_is_existing=false, the other
+-- true; both return the SAME participant id; the room's participant count
+-- grows by exactly 1.

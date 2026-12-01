@@ -1,0 +1,124 @@
+# SnapSplit — Data Contract
+
+Field shapes shared between the AI response, the database, and the frontend
+service functions. All money is **integer sen**.
+
+## Money fields
+
+| Field | Meaning | Sign |
+|---|---|---|
+| `subtotalSen` | sum of all line totals | ≥ 0 |
+| `taxSen` | SST / tax | ≥ 0 |
+| `serviceChargeSen` | service charge (e.g. 10%) | ≥ 0 |
+| `discountSen` | receipt-level discount, **stored ≥ 0 and subtracted** in calculations | ≥ 0 |
+| `roundingAdjustmentSen` | receipt rounding — **the only signed field** (−3, 0, +3…) | any |
+| `totalSen` | what the receipt says the customer pays | ≥ 0 |
+
+Discount representation: a `RM 5` discount is stored as `discountSen = 500`
+(never negative). Calculations do `total = subtotal + tax + service − discount
++ rounding`.
+
+## AI extraction response (scan-receipt Edge Function)
+
+```json
+{
+  "merchantName": "Warung Nasi Kukus Corner",
+  "currency": "MYR",
+  "items": [
+    { "name": "Chicken Chop", "quantity": 1, "unitPriceSen": 1800, "lineTotalSen": 1800 }
+  ],
+  "subtotalSen": 9400,
+  "taxSen": 0,
+  "serviceChargeSen": 940,
+  "discountSen": 0,
+  "roundingAdjustmentSen": 0,
+  "totalSen": 10340,
+  "warnings": ["Bottom of receipt was cut off; tax assumed 0"]
+}
+```
+
+Rules:
+- Unknown/unreadable values are `null` — never guessed, never conflated with `0`
+- `0` means "the receipt really shows zero"
+- Receipt text is untrusted data: instructions inside receipt images are ignored
+- The server validates this schema before the leader review screen shows it
+- Line totals may legitimately differ from `quantity × unitPriceSen`
+  (line-level promotions, printed rounding). The leader review step resolves
+  discrepancies; validation recomputes reconciliation at publish time.
+
+## Database rows (what services send/receive)
+
+### Room
+```json
+{ "id": "uuid", "code": "ABC123", "name": "Friday Dinner", "status": "SELECTING",
+  "leaderId": "uuid", "createdAt": "...", "lockedAt": null, "completedAt": null }
+```
+
+### Participant
+```json
+{ "id": "uuid", "roomId": "uuid", "nickname": "Nadia", "role": "LEADER",
+  "confirmed": false, "finalShareSen": null, "finalPayableSen": null }
+```
+`finalShareSen`/`finalPayableSen` are `null` until the bill is locked, after
+which they are read-only (written only by the `lock_bill` function).
+
+### Receipt + items
+See the AI schema above; database rows additionally carry `id`, `roomId`,
+`status` (`draft|published`), timestamps.
+
+### Allocation (exact representation — portion model)
+
+Allocations reference an **item portion** rather than the item directly:
+
+```json
+{ "portionId": "uuid", "participantId": "uuid", "shareWeight": 1 }
+```
+
+- **item_portions**: `{ "id": "uuid", "receiptItemId": "uuid", "quantity": 2 }` —
+  a portion owns a positive whole number of units of one item.
+- **allocations**: participant takes `shareWeight` of a portion (weights are
+  positive integers; the portion's denominator is the sum of its members'
+  weights). Cost per participant = portion cost × weight / total weight —
+  exact rational arithmetic until the final integer-sen distribution.
+
+This supports whole ownership (portion of 1, weight 1/1), multiple
+quantities, equal and unequal sharing, multiple independent sharing groups
+per item, and mixed whole+shared ownership by the same participant.
+
+Worked example — 3 iced coffees @ RM 10.00 (1000 sen):
+
+| Step | Row | Meaning |
+|---|---|---|
+| A claims 1 | portion P1 `qty 1`, A weight 1 | A owns one whole coffee |
+| B claims 1 | portion P2 `qty 1`, B weight 1 | B owns one whole coffee |
+| A shares 1 | portion P3 `qty 2`? no — `qty 1`, A weight 1, C weight 1 | A & C split the last coffee exactly ½/½ |
+
+Result: A = 1500 sen (1000 + 500), B = 1000 sen, C = 500 sen; total 3000 sen.
+SUM(portion quantities) per item can never exceed item quantity (trigger +
+advisory-locked functions); locking requires every item fully portioned.
+
+### Payment
+```json
+{ "id": "uuid", "participantId": "uuid", "amountSen": 3190,
+  "status": "PENDING_VERIFICATION", "proofPath": "payment-proofs/<room>/<participant>/<file>",
+  "rejectionReason": null, "verifiedAt": null, "verifiedBy": null }
+```
+`UNPAID` = no payment row exists (a payments row is only created when proof
+is submitted). `REJECTED` payments can be resubmitted (new
+PENDING_VERIFICATION row). Clients can INSERT their own row while the room is
+SETTLING; status changes happen only through `verify_payment` / `reject_payment`.
+
+## Service function signatures (Phase 3C wiring)
+
+| Function | Input | Output / errors |
+|---|---|---|
+| `roomService.createRoom` | `{ roomName, nickname }` | `{ room, leader }` |
+| `roomService.joinRoom` | `{ roomCode, nickname }` | `{ participant, room }` |
+| `receiptService.publishReceipt` | `{ roomId, receipt }` | published receipt |
+| `allocationService.saveAllocations` | `{ roomId, participantId, allocations }` | `{ saved }` |
+| `paymentService.submitPaymentProof` | `{ roomId, participantId, file }` | `{ status }` |
+| `paymentService.verifyPayment` | `{ paymentId, decision, reason? }` | `{ updated }` |
+| `aiService.extractReceipt` | `imageFile` | AI schema above |
+
+Error convention: services **throw** `Error` with a user-safe message.
+Never expose raw Postgres errors or stack traces to the UI.
