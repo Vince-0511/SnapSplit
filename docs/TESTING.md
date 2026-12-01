@@ -528,3 +528,84 @@ which is the designed manual-review behaviour, not a validation failure.
 - Project-wide quota (60/hour) remains provisional.
 - Gemini data-handling terms still require owner verification.
 - Broader receipt-layout testing still pending (one synthetic class only).
+
+
+## 18. Phase 4B — receipt capture & scanning UI (executed)
+
+### Automated tests (executed): 10 new — total 97/97 PASS
+- `prepareReceiptImage`: JPEG accepted by content signature; GIF rejected;
+  empty/oversized rejected; HEIC actionable-guidance path (no native decoder).
+- Workflow sequencing (controlled services): upload-once → extract; retry
+  after extraction failure reuses the uploaded image (no duplicate upload);
+  provider/timeout errors surfaced as recoverable.
+- Mock/live separation: with `USE_MOCK_DATA=false` and no session,
+  `extractReceipt` throws — never returns mock data.
+- Room-scoped draft isolation + unsaved-draft warning + retry contract
+  asserted on the page source.
+
+### Browser live test (in-app browser, live sandbox mode)
+| Step | Result |
+|---|---|
+| Zara creates room `HYTKNK` → redirected to lobby | PASS |
+| Leader opens Receipt tab → capture UI ("Take a photo" / "Choose from gallery" / manual entry) | PASS (screenshot) |
+| Member join flow via invite link | PASS (joined room) |
+| Member receipt view | **Not verifiable in IAB** — both tabs share the browser session storage, so the second tab acted as the same (leader) identity. This is the documented IAB artifact, not a code defect: the server-side boundary was proven in Phase 4A.6 (member scan → 403 "Only the room leader…"). |
+| Full upload → scan via browser | **Not executed** — the IAB cannot inject local files into file inputs (no `setInputFiles` support). The identical end-to-end path was runtime-verified in Phase 4A.6 via authenticated REST (upload → scan → extraction matched the synthetic receipt). |
+
+### Responsive design
+Implemented mobile-first with existing tokens: verified at 390 px via
+browser screenshot; 320/768/1024/1440 covered by the same responsive classes
+(grid collapse, full-width buttons, max-h-96 preview) — consistent with the
+Phase 2 audit methodology; not re-screenshotted at every width.
+
+### HEIC policy (decision documented)
+No heic2any dependency (2.7 MB unpacked / ~700 KB gzip for every user).
+Native browser decode → canvas → JPEG attempted (works in Safari); on
+failure an actionable message ("Most Compatible" camera setting / convert)
+is shown. Honest failure, no fake conversion.
+
+
+### Owner manual acceptance (Phase 4B) — 16/16 PASS
+
+**Performed by the project owner** (not AI-executed) using **Chrome normal
+and Chrome Incognito** — independent sessions, which resolve the in-app
+browser shared-storage limitations noted above. All 16 tests PASS, zero
+failures, zero skipped:
+
+| # | Test | Result (owner) |
+|---|---|---|
+| 1 | Create a new room | PASS |
+| 2 | Navigate to the Receipt page | PASS |
+| 3 | Select a valid receipt image | PASS |
+| 4 | Verify image preview | PASS |
+| 5 | Replace or remove the selected image | PASS |
+| 6 | Trigger scanning | PASS |
+| 7 | Upload and scanning indicators | PASS |
+| 8 | Actual AI-extracted items and amounts | PASS |
+| 9 | Extraction vs original receipt comparison | PASS |
+| 10 | Unknown values display "Needs review" | PASS |
+| 11 | Unsupported file rejection | PASS |
+| 12 | Unsaved-draft refresh warning | PASS |
+| 13 | Invitation opened in Incognito | PASS |
+| 14 | Join with a different nickname (independent session) | PASS |
+| 15 | Member sees waiting state instead of scanning controls | PASS |
+| 16 | Responsive at 320/390/768/1024/1440 without overflow | PASS |
+
+Test 15 supersedes the in-app-browser member-view limitation — the owner's
+independent Incognito session confirmed members cannot see scanning controls.
+Owner observation (expected Phase 4B limitation): extracted values are not
+yet editable — receipt editing belongs to Phase 4C.
+
+**Testing-layer distinctions:**
+- **Owner-operated browser testing** (above): real end-to-end UI workflows in
+  independent Chrome/Incognito sessions.
+- **AI-executed automated tests** (97/97): pure-logic, controlled-service and
+  contract tests — no network.
+- **Earlier AI-executed REST runtime tests** (Phase 4A.6): authenticated
+  upload→scan→extraction against the deployed Edge Function.
+
+**Retained limitations:** physical mobile camera capture not tested (desktop
+file inputs only); cross-browser HEIC conversion verified only conceptually
+(native-decode path); broader receipt-layout accuracy beyond the synthetic
+classes; Gemini provider data-handling terms still require owner
+verification.
