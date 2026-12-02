@@ -1381,3 +1381,77 @@ done styling per room status; receipt-published marks Split reachable;
 NextStepCard renders title/description/action; omits the button for pure
 member waiting states. Suite total: **219 tests / 24 files, all PASS; lint
 clean; production build succeeds.**
+
+
+## 30. Phase 8B/8C — production deployment preparation (executed)
+
+### Phase 8B — production migration deployment (executed, owner-approved)
+
+Production project `idezeyakohljkardjyzwx` (SnapSplit, Singapore) — API-verified
+before every operation. Preflight confirmed an empty instance (no public
+tables, 0 auth users, no buckets, no migration history, pgcrypto present,
+anonymous auth enabled via read-only config diff).
+
+- `supabase db push` applied **all 15 migrations successfully on the first
+  pass**; history contains exactly 00001–00015 (resolving the sandbox's
+  00013–00015 history gap for production from the start).
+- Post-apply verification (read-only SQL): 10 tables, 35 functions, 26
+  triggers, RLS enabled on all 10 tables, 3 private buckets with correct size
+  caps and MIME allowlists, authenticated UPDATE/INSERT/DELETE grants on
+  financial tables = NONE, all 14 RPC EXECUTE grants present.
+- Functional smoke (REST, two fresh anonymous sessions + outsider), the
+  Campus Cafe scenario: create → join → publish → claim (individual, quantity,
+  shared) → confirm → lock → QR upload/RPC → member QR access → proof submit →
+  reject/resubmit → verify → auto-COMPLETED → collection/outsider/direct-write
+  denials — **19/19 PASS**. Persisted amounts: leader 3015 / payable 0; member
+  3445 / payable 3445; total 6460 exact. The Phase 8A forward-reference
+  concern (snaptrap_json_sen used in 00010, defined in 00013) was confirmed
+  non-blocking: PL/pgSQL resolves function-body identifiers at call time.
+
+### Phase 8C — production Edge Function + CORS (executed, owner-approved)
+
+- `scan-receipt` deployed to production (ACTIVE). JWT verification enabled
+  and runtime-confirmed (invalid JWT → 401).
+- **CORS allowlist change** (the only code change): `ALLOWED_ORIGINS` function
+  secret (comma-separated exact https origins) appended to the hardcoded
+  localhost pair; strict regex rejects wildcards/paths/http; no reflection of
+  unlisted origins; Vary: Origin preserved; auth independent of CORS. 8D
+  documents setting it to the exact Vercel origin. Covered by 6 new unit
+  tests (`tests/scanReceiptCors.test.js`).
+- **Runtime smoke A–O — all PASS** (executed HTTP): OPTIONS allowed/disallowed
+  (204 with/without allow-origin), method/auth/JWT rejection, non-member,
+  non-leader (403), cross-room path, nonexistent image, **valid leader AI scan
+  HTTP 200** with exact extraction (merchant + all 4 items + subtotal/tax/
+  service/discount/total sen values matching the synthetic receipt exactly;
+  unreadable rounding correctly returned null + warning), draft not
+  auto-published, per-user quota recorded, lease released, manual fallback
+  intact.
+- **Secret troubleshooting record:** three dashboard-copied key values failed
+  with immediate (~1.9 s) Google rejections (digests `4d8fca98…`, `005ffd75…`
+  — never matching the working sandbox `7a7910e8…`); a fresh Google AI Studio
+  key set via hidden terminal prompt resolved it on the first call. Digests
+  are SHA-256 (one-way) — values were never exposed.
+- **Scan quota clarification (M):** `consume_scan_quota` increments the
+  caller's per-user counter for EVERY scan attempt that passes pre-checks —
+  including failed AI calls — as designed (provider failures still consumed
+  the attempt). During smoke testing this consumed the 5-attempt hourly
+  windows of two test users (correct 429s observed); a third fresh user then
+  completed the successful scan. The project-wide counter and per-room lease
+  behaved identically.
+
+### Synthetic fixture inventory (production `idezeyakohljkardjyzwx`; retained
+for separately authorized cleanup — deletion of the anonymous auth users
+cascades to participants/rooms/receipts/payments; storage objects first):
+
+| Fixture | Identifier |
+|---|---|
+| 8B smoke room | MTFMPT / `57262145-3b34-460e-89c8-eff6859eb302` (COMPLETED) |
+| 8C scan rooms | `8ccb9375-5fe8-435c-9376-66482c23700d`, `dd14811b-671e-43a8-97db-5013554fe9ab`, `10994d51-7588-48b0-bc1f-c56c1cbfb30b` (receipt uploaded, not published) |
+| Auth users | 5 anonymous users (leader/member/outsider pairs above) |
+| Storage objects | 1 room-qr PNG (8B room); 1 receipt PNG per scan room; 2 payment-proof PNGs (8B room) |
+| Payments | 1 row VERIFIED 3445 (8B room) |
+
+Sandbox fixtures created during 8C cross-checks: rooms "8C Crosscheck",
+"Health" (synthetic, throwaway) — sandbox otherwise untouched.
+
+**Gates: 225 tests / 25 files, all PASS; lint clean; build succeeds.**

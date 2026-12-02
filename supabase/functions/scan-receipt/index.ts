@@ -67,11 +67,21 @@ const ALLOWED_ROOM_STATES = new Set(['WAITING', 'SELECTING'])
 // CORS: the app's own origins only. Authentication is NOT bypassed by CORS —
 // it is enforced by the JWT check on every actual request; this header set
 // merely lets the browser-based frontend complete the POST.
+//
+// The allowlist = localhost development origins + extra origins configured
+// via the ALLOWED_ORIGINS function secret (comma-separated exact origins,
+// e.g. "https://snapsplit.vercel.app"). Exact-match only: no wildcards, no
+// suffix matching, no arbitrary reflection — an origin not on the list
+// simply gets no allow-origin header. Phase 8D: set ALLOWED_ORIGINS to the
+// exact production Vercel origin once the domain is known:
+//   supabase secrets set ALLOWED_ORIGINS="https://<the-vercel-domain>" --project-ref <ref>
 const ALLOWED_ORIGINS = [
   'http://localhost:5173',
   'http://127.0.0.1:5173',
-  // Production origin appended at deployment (owner: update when the Vercel
-  // domain is known, or lock to it).
+  ...(Deno.env.get('ALLOWED_ORIGINS') ?? '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter((o) => /^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(o)),
 ]
 
 function corsHeaders(req: Request): Record<string, string> {

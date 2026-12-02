@@ -76,3 +76,18 @@ deadline; revisit after submission.
   (GEMINI_API_KEY etc. — owner-managed, never in repo).
 - Prepare Vercel deployment (env vars VITE_SUPABASE_URL/PUBLISHABLE_KEY,
   VITE_USE_MOCK_DATA=false, SPA rewrites for /room/:code routes).
+
+## Phase 8 deployment progress
+- ~~8A: deployment readiness audit~~ DONE (audit doc in conversation record).
+- ~~8B: production migrations + smoke~~ DONE — 15/15 migrations, 19/19 smoke,
+  full migration history on production. Fixtures retained for authorized
+  cleanup (see docs/TESTING.md §30).
+- ~~8C: production Edge Function + secrets + CORS~~ DONE — scan-receipt live,
+  fresh Gemini key working, CORS allowlist shipped (ALLOWED_ORIGINS secret).
+- 8D (next): Vercel deployment — SPA rewrite (vercel.json), env vars
+  (VITE_SUPABASE_URL / VITE_SUPABASE_PUBLISHABLE_KEY / VITE_USE_MOCK_DATA=false),
+  then `supabase secrets set ALLOWED_ORIGINS="https://<vercel-domain>"`.
+- 8E: public URL acceptance pass.
+- Owner before public launch: review Gemini data-handling/pricing terms
+  (free-tier terms not assumed suitable for private receipts); retain synthetic
+  fixtures until cleanup authorized.
