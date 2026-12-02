@@ -13,7 +13,7 @@
 import { useCallback, useRef, useState } from 'react'
 import {
   toEditableDraft, createEmptyDraft, createEmptyItem, validateDraft,
-  autoLineTotal, autoSubtotal,
+  autoLineTotal, autoSubtotal, deriveUnitPrice,
 } from '../utils/receiptEditor'
 
 export function useReceiptDraft(roomId) {
@@ -31,10 +31,21 @@ export function useReceiptDraft(roomId) {
     setConfirmed(false)
   }
 
-  /** Load an AI extraction. Stale responses are dropped via the sequence. */
+  /** Load an AI extraction. Stale responses are dropped via the sequence.
+   *  Phase 9A.5: items with a missing unit price but divisible quantity/line
+   *  total get a derived unit price (marked unitPriceDerived) at load time. */
   const loadFromScan = useCallback((extractionDraft, seq) => {
     if (seq !== scanSeq.current) return false // stale response — discard
-    setDraft(toEditableDraft(extractionDraft))
+    const editable = toEditableDraft(extractionDraft)
+    setDraft({
+      ...editable,
+      items: editable.items.map((item) => {
+        const derived = deriveUnitPrice(item)
+        return derived !== null
+          ? { ...item, unitPriceSen: derived, unitPriceDerived: true }
+          : item
+      }),
+    })
     setConfirmed(false)
     return true
   }, [scanSeq])
@@ -123,12 +134,59 @@ export function useReceiptDraft(roomId) {
       updateDraft((d) => {
         const items = d.items.map((i) => {
           if (i.id !== id) return i
-          const next = { ...i, ...patch }
+          let next = { ...i, ...patch }
           // Determine auto mode AFTER applying the patch:
           // explicit intent wins; otherwise inherit the item's flag.
           const isAuto = 'lineTotalAuto' in patch
             ? patch.lineTotalAuto === true
             : next.lineTotalAuto === true
+
+          // Phase 9A.5: derive a missing unit price from quantity + line total
+          // (exact division only). Loop safety: derivation never overwrites an
+          // existing unit price; in auto mode the line is always qty × unit,
+          // so a re-derived unit is the fixed point of the recalculation; in
+          // override mode the line is authoritative and no recalculation
+          // follows. Never runs when the patch carries an explicit unit price
+          // (manual entry or an extracted value).
+          // Phase 9A.5: unit-price derivation and staleness rules.
+          //  - A quantity-only change PRESERVES the unit price (derived or
+          //    manual): the line recalculates from qty × unit below.
+          //  - A line change re-derives a DERIVED unit from the new line, or
+          //    clears the unit when the new line doesn't divide (never rounds).
+          //    A manual unit is never touched.
+          //  - A patch carrying an explicit unit price (typed) clears the
+          //    derived marker.
+          // Phase 9A.5: unit-price derivation and staleness.
+          //  - Missing unit + divisible qty/line → derive (AI load, manual
+          //    line entry, qty change with no unit).
+          //  - An EXISTING unit (derived or manual) is never overwritten by
+          //    derivation. When the LINE changes, only a DERIVED unit is
+          //    refreshed (it was computed from the old line); a derived unit
+          //    that can no longer be re-derived (non-divisible) is cleared
+          //    for manual resolution. Manual units are never touched.
+          //  - A patch carrying an explicit typed unit clears the marker.
+          const lineChanged = 'lineTotalSen' in patch
+          if (!('unitPriceSen' in patch)) {
+            if (next.unitPriceSen === null) {
+              const derived = deriveUnitPrice(next)
+              if (derived !== null) {
+                next = { ...next, unitPriceSen: derived, unitPriceDerived: true }
+              }
+            } else if (lineChanged && next.unitPriceDerived === true) {
+              // A derived unit is stale when its inputs moved: re-derive from
+              // the new line, or clear when no exact division exists. An
+              // unchanged derivation is the fixed point (kept as-is).
+              const derived = deriveUnitPrice({ ...next, unitPriceSen: null })
+              if (derived !== null) {
+                next = { ...next, unitPriceSen: derived }
+              } else {
+                next = { ...next, unitPriceSen: null, unitPriceDerived: false }
+              }
+            }
+          } else if (patch.unitPriceSen !== null) {
+            next = { ...next, unitPriceDerived: false }
+          }
+
           if (!isAuto) return next
           const qtyOrUnitChanged = 'quantity' in patch || 'unitPriceSen' in patch
           if (qtyOrUnitChanged) {

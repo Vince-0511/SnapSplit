@@ -21,8 +21,10 @@ All core functionality is deployed and owner-accepted:
 - AI receipt scanning (Gemini via Supabase Edge Function) with editing,
   reconciliation and publication; manual entry fallback with automatic
   calculations — line totals from quantity × unit price, auto subtotal,
-  expected grand total, and explicit override/restore controls (AI-extracted
-  values are never auto-overwritten).
+  expected grand total, and explicit override/restore controls — plus
+  automatic derivation of missing unit prices from quantity and line total
+  when a receipt has no unit price column (exact integer-sen division only;
+  AI-extracted and manually entered values are never auto-overwritten).
 - Individual, quantity and shared item allocations with live sync.
 - Per-participant confirmation, authoritative bill locking with exact
   integer-sen financial allocation (per-component adjustment distribution).
@@ -48,7 +50,7 @@ extraction) · deployed on Vercel.
   production)
 - `supabase/functions/scan-receipt/` — receipt-scanning Edge Function
 - `docs/` — architecture, data contract, testing results, backlog
-- `tests/` — 240 automated tests (26 files, all passing)
+- `tests/` — 257 automated tests (28 files, all passing)
 
 ## Development
 

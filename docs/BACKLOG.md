@@ -95,9 +95,11 @@ deadline; revisit after submission.
   fixtures until cleanup authorized.
 
 ## Product enhancement requests
-- ~~Manual receipt entry auto-calculation~~ **IMPLEMENTED and accepted locally**
-  (owner acceptance 14/14; docs/TESTING.md §33; 240/240 tests). Production
-  rollout happens automatically with the next Vercel deploy of the repo.
+- ~~Manual receipt entry auto-calculation~~ **IMPLEMENTED and accepted**
+  (owner acceptance 14/14; docs/TESTING.md §33; deployed to production).
+- ~~Missing unit price auto-derivation~~ **IMPLEMENTED and accepted**
+  (owner acceptance 8/8; docs/TESTING.md §34; real-world 16-item receipt
+  published with RM 0.00 discrepancy; deployed to production).
 - Production data cleanup: synthetic fixtures retained on production
   (inventory in docs/TESTING.md §30) pending separately authorized deletion.
 - ~~8D: Vercel deployment~~ DONE — site live at

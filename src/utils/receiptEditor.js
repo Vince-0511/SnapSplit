@@ -21,7 +21,7 @@ export function newItemId() {
 export function createEmptyItem(name = '') {
   return {
     id: newItemId(), name, quantity: null, unitPriceSen: null,
-    lineTotalSen: null, lineTotalAuto: true,
+    lineTotalSen: null, lineTotalAuto: true, unitPriceDerived: false,
   }
 }
 
@@ -50,7 +50,11 @@ export function toEditableDraft(extractionDraft) {
   return {
     ...extractionDraft,
     merchantName: extractionDraft.merchantName ?? '',
-    items: extractionDraft.items.map((item) => ({ ...item, id: newItemId() })),
+    items: extractionDraft.items.map((item) => ({
+      ...item,
+      id: newItemId(),
+      unitPriceDerived: false, // extracted values are never 'derived'
+    })),
   }
 }
 
@@ -66,6 +70,24 @@ export function autoLineTotal(item) {
   if (!Number.isInteger(quantity) || quantity < 1) return null
   if (!Number.isInteger(unitPriceSen) || unitPriceSen < 0) return null
   return quantity * unitPriceSen
+}
+
+/**
+ * Derive a missing unit price from quantity and line total when the line
+ * total divides evenly in integer sen (real receipts often omit the unit
+ * price column). Returns the integer-sen unit price, or null when:
+ *  - a unit price is already present (never overwrite extracted/manual values),
+ *  - quantity or line total is missing/invalid, or
+ *  - the line total is NOT exactly divisible by quantity (e.g. qty 3,
+ *    RM 10.00 — no silent rounding; the user resolves it manually).
+ */
+export function deriveUnitPrice(item) {
+  const { quantity, unitPriceSen, lineTotalSen } = item
+  if (unitPriceSen !== null) return null // never overwrite an existing value
+  if (quantity === null || !Number.isInteger(quantity) || quantity < 1) return null
+  if (lineTotalSen === null || !Number.isInteger(lineTotalSen) || lineTotalSen < 0) return null
+  if (lineTotalSen % quantity !== 0) return null
+  return lineTotalSen / quantity
 }
 
 /**

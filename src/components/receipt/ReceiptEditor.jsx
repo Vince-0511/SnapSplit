@@ -105,6 +105,23 @@ function ItemRow({ item, errors, onChange, onRemove, canRemove }) {
     item.quantity === null ? '' : String(item.quantity),
   )
   const [unitText, setUnitText] = useState(senToRMInput(item.unitPriceSen))
+  const [lastSelfSetUnit, setLastSelfSetUnit] = useState(item.unitPriceSen)
+  // Phase 9A.5: mirror a DERIVED unit price into the visible input. The draft
+  // value changes externally (derivation), so we re-sync whenever it differs
+  // from both the text and the value our own last commit produced — mid-typing
+  // states are preserved because the text matches the last self-set value.
+  const displayedUnit = senToRMInput(item.unitPriceSen)
+  if (item.unitPriceDerived === true && displayedUnit !== '' &&
+      unitText !== displayedUnit && item.unitPriceSen !== lastSelfSetUnit) {
+    setUnitText(displayedUnit)
+  }
+  // Phase 9A.5: non-divisible guidance — quantity and line total exist and
+  // are valid but don't divide evenly (e.g. qty 3, RM 10.00). The user must
+  // resolve it manually; we explain why no unit price was derived.
+  const nonDivisible = item.unitPriceSen === null &&
+    Number.isInteger(item.quantity) && item.quantity >= 1 &&
+    item.lineTotalSen !== null && item.lineTotalSen >= 0 &&
+    item.lineTotalSen % item.quantity !== 0
   const [lineText, setLineText] = useState(senToRMInput(item.lineTotalSen))
   // In auto mode the line input always mirrors the calculated value (including
   // qty/unit-driven recalculation and restore-to-auto). In override mode the
@@ -128,10 +145,14 @@ function ItemRow({ item, errors, onChange, onRemove, canRemove }) {
     setUnitText(next)
     const parsed = parseRMInput(next)
     if (!parsed.ok) {
-      onChange({ unitPriceSen: null }) // R03
+      // R03: invalid → unresolved. A manual edit also clears any derived
+      // marker (the derived value is no longer authoritative).
+      setLastSelfSetUnit(null)
+      onChange({ unitPriceSen: null, unitPriceDerived: false })
       return
     }
-    onChange({ unitPriceSen: parsed.sen })
+    setLastSelfSetUnit(parsed.sen)
+    onChange({ unitPriceSen: parsed.sen, unitPriceDerived: false })
   }
   function commitLine(next) {
     setLineText(next)
@@ -152,6 +173,7 @@ function ItemRow({ item, errors, onChange, onRemove, canRemove }) {
       <div className="flex items-start gap-2">
         <div className="flex-1">
           <Input
+            id={`item-name-${item.id}`}
             label="Item name"
             value={item.name}
             onChange={(e) => onChange({ name: e.target.value })}
@@ -177,12 +199,25 @@ function ItemRow({ item, errors, onChange, onRemove, canRemove }) {
           {errors?.quantity && <p role="alert" className="text-xs text-error">{errors.quantity}</p>}
         </div>
         <div>
-          <label className="text-xs font-medium text-ink-secondary" htmlFor={`unit-${item.id}`}>Unit (RM)</label>
+          <div className="flex items-center justify-between gap-1">
+            <label className="text-xs font-medium text-ink-secondary" htmlFor={`unit-${item.id}`}>Unit (RM)</label>
+            {item.unitPriceDerived === true ? (
+              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-warning">derived</span>
+            ) : null}
+          </div>
           <input id={`unit-${item.id}`} type="text" inputMode="decimal" value={unitText}
-            onChange={(e) => commitUnit(e.target.value)} placeholder="18.00"
+            onChange={(e) => commitUnit(e.target.value)} placeholder="e.g. 3.00"
+            onFocus={(e) => { if (item.unitPriceDerived === true) e.target.select() }}
             aria-label={`Unit price for ${item.name || 'item'}`}
             className={`mt-0.5 w-full rounded-xl border px-3 py-2 text-base min-h-11 ${errors?.unitPriceSen ? 'border-error' : 'border-line'}`} />
-          {errors?.unitPriceSen && <p role="alert" className="text-xs text-error">{errors.unitPriceSen}</p>}
+          {nonDivisible ? (
+            <p role="alert" className="mt-1 text-xs text-error">
+              Line total doesn't divide evenly by {item.quantity} — enter the
+              unit price manually.
+            </p>
+          ) : errors?.unitPriceSen && (
+            <p role="alert" className="text-xs text-error">{errors.unitPriceSen}</p>
+          )}
         </div>
         <div>
           <div className="flex items-center justify-between gap-1">

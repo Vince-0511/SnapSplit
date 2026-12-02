@@ -1558,3 +1558,77 @@ subtotal flow, unknown-vs-zero handling, signed rounding, AI-value
 preservation, explicit printed-total population, reconciliation mismatch
 detection, confirmation invalidation. Suite total: **240 tests / 26 files,
 all PASS; lint clean; build succeeds.**
+
+
+## 34. Phase 9A.5 — missing unit price auto-derivation (ACCEPTED, 8/8)
+
+Real-world Malaysian receipts frequently omit the unit price column — AI
+extraction returns quantity + line total with a null unit price, and the
+editor previously required users to calculate and type every missing price.
+
+### Implementation (frontend receipt editor only)
+
+- `deriveUnitPrice(item)` (pure, `receiptEditor.js`): derives
+  `lineTotalSen / quantity` only when the unit price is absent, quantity is a
+  valid positive integer, the line total is valid, and the division is exact
+  in integer sen. Non-divisible totals return null — no silent rounding, the
+  authoritative line total is never altered.
+- Items and AI drafts carry `unitPriceDerived`; derivation runs at AI-scan
+  load, on manual line-total commit, and on quantity/line changes (stale
+  derived values are re-derived or cleared for manual resolution). Manual
+  unit entries always clear the marker.
+- Editor UI: amber **derived** badge distinguishes derived unit prices; the
+  unit placeholder changed from `"18.00"` (which read as a real value) to
+  `"e.g. 3.00"`; non-divisible items show actionable guidance replacing the
+  generic "Unit price is required." error; select-all-on-focus for derived
+  inputs. Receipt-row name inputs gained unique DOM ids (multi-row label
+  association fix).
+
+### Initial browser acceptance — failures and root causes
+
+Owner testing found derived values not appearing in the inputs. Root causes
+(confirmed by debug tracing of render/commit sequences):
+1. `ItemRow`'s local input text state never learned about externally derived
+   draft values (same stale-text class as the 9A line-field bug) — fixed by
+   mirroring derived unit values into the input, guarded by a last-self-set
+   sentinel so typing is never interrupted.
+2. The second line commit wiped a derived unit: the stale-refresh branch
+   called the derivation with the stored unit present (which correctly
+   returns null under the never-overwrite contract) and misread that as
+   "undivable". Fixed: re-derivation for a derived unit ignores the stored
+   unit and recomputes from the line; an unchanged result is the fixed point
+   (no oscillation); a non-divisible new line clears the unit for manual
+   resolution.
+3. Non-divisible guidance was suppressed by the generic unit-required error —
+   now replaced by the actionable hint.
+4. Duplicate DOM ids across receipt rows broke label association — unique
+   per-row ids.
+
+### Final owner verification — 8/8 passed
+
+All remaining checks passed: derived values visibly populate inputs; multiple
+items work independently; non-divisible guidance displays; manual overrides,
+authoritative line totals and reconciliation safeguards preserved; receipt
+publication and mobile usability verified.
+
+### Real-world receipt test (anonymized summary)
+
+A single 16-item restaurant receipt (merchant name withheld from this repo):
+20 total item quantities across 16 distinct lines, quantity and line-total
+columns only (no unit price column). Published result: all 16 quantities and
+line totals match the original receipt; all 16 derived unit prices are
+mathematically correct; original total RM 164.50 = SnapSplit published total
+RM 164.50 — **financial discrepancy RM 0.00**. Recorded as one successful
+individual receipt test, not a claim of universal AI extraction accuracy.
+No receipt image or private metadata is included in this repository.
+
+### Automated coverage
+
+`tests/deriveUnitPrice.test.jsx` (12 hook-level tests: owner examples,
+non-divisible, existing-price protection, invalid inputs, AI-load derivation
+and marking, manual derivation, override clearing, staleness re-derivation,
+full-pipeline validation) + `tests/deriveUnitPriceBrowser.test.jsx` (5
+jsdom-integration tests: real hook + editor, rendered input values, all four
+owner examples in one receipt, typing/blur, override replacement, quantity-
+change consistency, placeholder/row independence). Suite total: **257 tests /
+28 files, all PASS; lint clean; build succeeds.**
