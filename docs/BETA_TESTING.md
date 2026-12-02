@@ -125,10 +125,15 @@ Severity: <S1–S4, see below>
 
 ## 8. Consent and privacy requirements
 
+- **Participants must be adults aged 18 and above.**
+- **Participants must receive the plain-language privacy notice
+  (`docs/PRIVACY_NOTICE.md`) BEFORE testing begins**, and have the chance to
+  ask questions.
 - **Explain before the session:** receipts and payment proofs are stored
   privately in the app (only the payer and that member can view them), and
-  the AI scan sends the receipt image to Google's Gemini service for
-  extraction. Participants may decline AI scanning and use manual entry.
+  the AI scan sends the receipt image to Google's Gemini service — which on
+  the **free tier** may use submitted content for product improvement and
+  human review. Participants may decline AI scanning and use manual entry.
 - **Consent before evidence:** obtain verbal/written consent before taking
   screenshots containing any real receipt, participant nickname, or payment
   proof; note consent status in `docs/BETA_RESULTS.md`.
@@ -138,9 +143,13 @@ Severity: <S1–S4, see below>
   team's private drive, referenced by filename only.
 - **Anonymize:** use nicknames (not real names) in rooms; refer to
   participants as P1/P2/P3 in reports.
-- **Synthetic during beta:** AI scanning should use synthetic or appropriately
-  redacted receipts until the Gemini data-handling review (see backlog) is
-  completed; manual entry is always available for actual bills.
+- **AI scanning restricted to synthetic or fully sanitized receipts** (no
+  personal, sensitive or confidential information) — the owner confirmed the
+  **free tier** on December 2, 2026, whose terms permit Google product-
+  improvement use and human review of submitted content. Real bills are
+  entered via manual entry without unnecessary personal information. QR
+  images and payment proofs used in beta are synthetic/simulated.
+  Findings: `docs/PRIVACY_REVIEW.md`.
 
 ## 9. Evidence collection guidelines
 

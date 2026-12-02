@@ -117,5 +117,12 @@ deadline; revisit after submission.
 - ~~9B.1: beta testing preparation~~ **COMPLETE** — plan, team
   responsibilities and results template prepared
   (docs/BETA_TESTING.md, docs/TEAM_TASKS.md, docs/BETA_RESULTS.md).
-- **9B.2 (next): Privacy and Data-Handling Review** — owner review of
-  Gemini/provider terms before unrestricted real-receipt scanning.
+- ~~9B.2: Privacy and Data-Handling Review~~ **COMPLETE — APPROVED FOR
+  RESTRICTED CONTROLLED BETA TESTING.** Gemini tier confirmed **FREE**
+  (owner, December 2, 2026); findings in `docs/PRIVACY_REVIEW.md`; participant
+  notice in `docs/PRIVACY_NOTICE.md`. Free-tier restriction retained: AI
+  scanning limited to synthetic/sanitized receipts; unrestricted real-receipt
+  scanning is an outstanding post-hackathon item requiring informed consent
+  and a re-review of the live terms.
+- **9B.3 (next): Real-User Beta Testing** — December 3–5, 2026 per
+  `docs/BETA_TESTING.md`; results recorded in `docs/BETA_RESULTS.md`.
