@@ -17,6 +17,14 @@ function Modal({ isOpen, onClose, title, children }) {
   const dialogRef = useRef(null)
   // The element that had focus before the modal opened (usually the trigger button).
   const previouslyFocused = useRef(null)
+  // Latest onClose in a ref so the open-effect below does not depend on it:
+  // inline arrow onClose props get a new identity every parent render (e.g.
+  // on every keystroke in a controlled input inside the dialog), which would
+  // re-run the effect and yank focus out of the input mid-typing.
+  const onCloseRef = useRef(onClose)
+  useEffect(() => {
+    onCloseRef.current = onClose
+  })
 
   useEffect(() => {
     if (!isOpen) return undefined
@@ -24,7 +32,7 @@ function Modal({ isOpen, onClose, title, children }) {
     // Move focus into the dialog so keyboard users aren't stranded behind it.
     dialogRef.current?.focus()
     function handleKeyDown(event) {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape') onCloseRef.current()
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => {
@@ -32,14 +40,14 @@ function Modal({ isOpen, onClose, title, children }) {
       // Give focus back to the trigger when the modal closes.
       previouslyFocused.current?.focus?.()
     }
-  }, [isOpen, onClose])
+  }, [isOpen])
 
   if (!isOpen) return null
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-4 sm:items-center"
-      onClick={onClose}
+      onClick={() => onCloseRef.current()}
     >
       <div
         ref={dialogRef}
@@ -52,7 +60,7 @@ function Modal({ isOpen, onClose, title, children }) {
       >
         <div className="mb-3 flex items-start justify-between gap-4">
           <h2 className="text-lg font-semibold">{title}</h2>
-          <Button variant="ghost" onClick={onClose} aria-label="Close dialog" className="!px-2">
+          <Button variant="ghost" onClick={() => onCloseRef.current()} aria-label="Close dialog" className="!px-2">
             <X className="size-5" />
           </Button>
         </div>

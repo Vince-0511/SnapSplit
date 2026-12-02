@@ -52,3 +52,11 @@ deadline; revisit after submission.
 - Full clean database migration replay (00001→00013) on a fresh instance —
   deferred until Docker is available in the environment; structural
   equivalence (applied source ≡ migration body) verified instead.
+- ~~Phase 6B: payment proofs, verification, settlement~~ **ACCEPTED**
+  (owner 10/10 workflow + 6/6 focus; automated 212/212). Proof-view fix
+  (stale closure) and Modal focus fix (unstable onClose) documented in
+  docs/TESTING.md §26/§27/§28.
+- Clean 00001→00015 migration replay on a fresh instance + reconcile the
+  sandbox migration history table (00013–00015 applied via direct SQL are
+  live but absent from supabase_migrations) — deployment preparation task;
+  requires Docker or `supabase migration repair`.

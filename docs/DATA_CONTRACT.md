@@ -108,10 +108,18 @@ advisory-locked functions); locking requires every item fully portioned.
   "status": "PENDING_VERIFICATION", "proofPath": "payment-proofs/<room>/<participant>/<file>",
   "rejectionReason": null, "verifiedAt": null, "verifiedBy": null }
 ```
-`UNPAID` = no payment row exists (a payments row is only created when proof
-is submitted). `REJECTED` payments can be resubmitted (new
-PENDING_VERIFICATION row). Clients can INSERT their own row while the room is
-SETTLING; status changes happen only through `verify_payment` / `reject_payment`.
+`UNPAID` = no payment row exists (a payments row is only created by
+`submit_payment` when the proof is submitted — Phase 6B, migration 00014).
+Transitions: UNPAID → PENDING_VERIFICATION (submit_payment, member, LOCKED or
+SETTLING room); PENDING_VERIFICATION → VERIFIED (verify_payment, leader,
+auto-completes the room when all positive-payable members are verified) or →
+REJECTED (reject_payment, leader, required reason ≤500 chars); REJECTED →
+PENDING_VERIFICATION (resubmission via submit_payment, replacement proof,
+reason retained for the member to read). VERIFIED is terminal. Clients never
+write the payments or rooms tables directly — all mutations go through the
+SECURITY DEFINER RPCs with the standard room advisory lock. Amounts always
+come from persisted participants.final_payable_sen; client totals are never
+accepted.
 
 ## Service function signatures (Phase 3C wiring)
 
@@ -121,8 +129,12 @@ SETTLING; status changes happen only through `verify_payment` / `reject_payment`
 | `roomService.joinRoom` | `{ roomCode, nickname }` | `{ participant, room }` |
 | `receiptService.publishReceipt` | `{ roomId, receipt }` | published receipt |
 | `allocationService.saveAllocations` | `{ roomId, participantId, allocations }` | `{ saved }` |
-| `paymentService.submitPaymentProof` | `{ roomId, participantId, file }` | `{ status }` |
-| `paymentService.verifyPayment` | `{ paymentId, decision, reason? }` | `{ updated }` |
+| `paymentService.getPaymentsForRoom` | `{ roomId }` | payment rows visible under RLS |
+| `paymentService.uploadPaymentProof` | `{ roomId, participantId, file }` | proof path (private bucket) |
+| `paymentService.submitPaymentProof` | `{ roomId, proofPath }` | `{ status: 'PENDING_VERIFICATION', amountSen }` |
+| `paymentService.getProofSignedUrl` | `{ proofPath }` | short-lived signed URL (300 s) |
+| `paymentService.verifyPayment` | `{ roomId, participantId, decision: 'verify'\|'reject', reason? }` | `{ status, roomStatus? }` |
+| `paymentService.completeRoom` | `{ roomId }` | `{ roomStatus: 'COMPLETED' }` |
 | `aiService.extractReceipt` | `imageFile` | AI schema above |
 
 Error convention: services **throw** `Error` with a user-safe message.

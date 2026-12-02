@@ -1033,3 +1033,275 @@ stays private; no service-role credentials are exposed to the frontend.
 
 **Test totals: 192 automated tests (20 files), all PASS; owner acceptance
 Phase 6A 17/17 PASS.**
+
+
+## 25. Phase 6B — payment proofs, verification and settlement (executed)
+
+### Implementation
+
+- **Migration 00014** (`00014_payment_settlement.sql`): the four payment RPCs
+  documented as deferred contracts since 00003 now exist —
+  `submit_payment(p_room_id, p_proof_path)` (member), `verify_payment(p_room_id,
+  p_payer_participant_id)` (leader, server-side auto-completion in the same
+  transaction), `reject_payment(p_room_id, p_payer_participant_id, p_reason)`
+  (leader, reason required ≤500 chars), `complete_room(p_room_id)` (leader,
+  covers the no-payments case). All SECURITY DEFINER, empty `search_path`,
+  advisory-locked, `authenticated`-only EXECUTE, revoked from `public`/`anon`.
+  UNPAID = no payments row (data contract); amounts always from persisted
+  `participants.final_payable_sen`.
+- **Migration 00015** (`00015_proof_upload_locked.sql`): fixes the
+  payment-proofs insert policy. Two defects: (a) status deadlock — the 00004
+  policy required room SETTLING before any upload, but the room only reaches
+  SETTLING through submit_payment, which needs an uploaded proof first; LOCKED
+  is now also eligible; (b) **column shadowing** — unqualified `name` inside a
+  FROM-join policy body resolved to `public.rooms.name` (the join's first
+  table) instead of `storage.objects.name`, so every path-segment check
+  compared the room's display name and all uploads failed 403. Rewritten with
+  the room-status lookup as an IN-subquery so `name` stays scoped to
+  storage.objects. All other guards unchanged (own folder, own room, MEMBER
+  role, no on-behalf uploads, bucket private).
+- **paymentService.js**: live implementation —
+  `getPaymentsForRoom`, `uploadPaymentProof` (validated magic bytes, 5 MB
+  cap, explicit content type, room+payer-scoped path), `submitPaymentProof`
+  (RPC), `getProofSignedUrl` (300 s TTL), `verifyPayment` (verify/reject RPCs),
+  `completeRoom`. Mock mode unchanged.
+- **PaymentPage.jsx**: member proof workflow (select from camera/gallery,
+  preview, replace/remove before submit, preview preserved on recoverable
+  errors, duplicate-submission guard, PENDING_VERIFICATION/VERIFIED/REJECTED
+  states with rejection reason, zero-payable "No payment required"); leader
+  verification interface (expected/verified/outstanding collection, verified
+  count, settlement progress, per-member status badges, signed-URL proof
+  viewing, verify + reject confirmation dialogs with required reason,
+  bank-app reminder before verifying, manual complete button).
+- **SummaryPage.jsx**: live settlement summary — room name, merchant, total
+  bill, leader's own share, expected/verified/outstanding collection,
+  per-participant settlement statuses, completion progress, "All settled!"
+  success state. No proof images on the summary page.
+
+### Live functional verification (sandbox pwfbibzkmsjpgylrpmuu, ref verified
+before every operation; fresh synthetic rooms, 1×1 synthetic PNGs; REST
+sessions for leader / payer / fellow member / outsider)
+
+| # | Check | Result |
+|---|---|---|
+| A | Member uploads proof to own folder | HTTP 200 |
+| B | `submit_payment` → PENDING_VERIFICATION, room LOCKED→SETTLING | PASS |
+| C | Leader + payer retrieve proof via 300 s signed URL | HTTP 200 |
+| D | Fellow member + outsider retrieve proof | 404 denied |
+| E | Member cannot verify own payment | leader-only exception |
+| F | Leader rejects with reason | REJECTED |
+| G | Member sees rejection reason | PASS |
+| H | Member resubmits replacement proof | PENDING_VERIFICATION |
+| — | Previous (rejected) proof object retained | HTTP 200 |
+| I | Leader verifies | VERIFIED |
+| J | Verified amount = persisted payable exactly (3153 sen) | PASS |
+| K | Duplicate verify rejected ("already verified") | PASS |
+| L | Second member unpaid → room stays SETTLING (no premature completion) | PASS |
+| M | All positive-payable verified → room auto-COMPLETED server-side | PASS |
+| N | All-zero-payable room completes via `complete_room`; zero-payable member cannot submit | PASS |
+| O | COMPLETED room readable by members; `completed_at` persisted | PASS |
+| P | Locked financial values unchanged after settlement | PASS |
+| Q | Direct payments/rooms UPDATE denied (42501); submit after COMPLETED rejected | PASS |
+
+Defects found and fixed during verification: the 00014 `verify_payment` bug
+assigning a scalar (`select r.status into v_room`) into the composite
+`rooms` record variable — PL/pgSQL writes it into the record's FIRST field
+(`id`, uuid), so enum 'SETTLING' failed as 22P02 "invalid input syntax for
+type uuid". Fixed with a dedicated `v_room_status` scalar; patched and
+re-applied to the sandbox (noted in 00014 comments in the repo copy).
+
+### Automated regression tests
+
+`tests/paymentSettlement.test.js` (12 tests): full transition matrix
+(including VERIFIED terminal and REJECTED resubmission), settlement math
+(only VERIFIED contributes; zero-payable excluded), completion conditions
+(no premature completion, all-verified completes, zero-payable never blocks,
+all-zero room completes with no payments, REJECTED doesn't satisfy
+completion).
+
+**Test totals: 204 automated tests (21 files), all PASS; lint clean; build
+succeeds.** Live verification A–Q executed as above.
+
+
+## 26. Phase 6B fix — leader payment proof viewing (owner 21/24 → fix)
+
+### Owner-reported failures
+
+Leader could not open and view the initially submitted payment proof, nor the
+replacement proof after rejection/resubmission (2 of 24 browser tests failed).
+
+### Confirmed root cause (frontend-only)
+
+In `PaymentPage.jsx`, `loadPayments()` fetched payment rows and called
+`setPayments(rows)` but **returned nothing**. The polling effect then called
+`loadProofViews(payments)` with the value captured when the effect was
+created — an empty array on mount — so `proofViews` (the participantId →
+signed-URL map) was permanently empty and the "View payment proof" control
+never rendered. The initial load also never requested proof URLs at all.
+The signed-URL pipeline itself was verified correct end-to-end
+(supabase-js `createSignedUrl(bareName, 300)` → 200, byte-identical image
+without any auth headers, exactly as a browser `<img>` fetches).
+
+### Fix (PaymentPage.jsx only)
+
+- `loadPayments()` now returns the fetched rows (or null).
+- Initial load requests proof URLs with the fresh rows; the poll passes the
+  fresh rows instead of the stale closure value.
+- The proof link became a "View payment proof" button opening an in-app
+  preview modal: loading state, rendered image, actionable error with a
+  "Try again" that requests a fresh 300-second signed URL (handles expired
+  links), and an `onError` fallback on the image element. Closing and
+  reopening always requests a fresh URL.
+- The verify/reject confirmation dialogs keep the bank/e-wallet reminder.
+
+### Verification (sandbox pwfbibzkmsjpgylrpmuu; ref verified before every
+operation; fresh synthetic room YNKTAN, 1×1 synthetic PNGs, three
+independent sessions)
+
+| # | Check | Method | Result |
+|---|---|---|---|
+| A | Leader retrieves + renders original proof | payments row → proof path → supabase-js signed URL → fetch with NO auth headers (browser `<img>` semantics); bytes byte-identical to the uploaded PNG | PASS (200, image matches) |
+| B | Close + reopen requests a fresh signed URL and renders again | second createSignedUrl + fetch | PASS |
+| C | Member cannot verify own payment | RPC | leader-only exception |
+| D | Leader rejects; member resubmits a different image | RPCs | REJECTED → PENDING_VERIFICATION |
+| E | Leader renders the REPLACEMENT image | new path persisted; signed URL fetch byte-identical to replacement PNG | PASS |
+| F | Fellow member + outsider cannot obtain a signed URL | sign endpoint under RLS | 404 denied |
+| G | Verify dialog contains the bank/e-wallet reminder | source + production bundle text | PASS |
+| H | Settlement workflow intact | verify → VERIFIED, room auto-completes when all verified | PASS |
+
+Live API verification was executed as above; actual in-browser rendering is
+confirmed by the byte-identical no-auth-header fetch (the exact request a
+browser image element makes) and awaits owner browser re-test.
+
+### Automated regression tests
+
+`tests/proofViewLifecycle.test.jsx` (4 tests): initial load fetches proof
+URLs; pending fetch never renders a dead link; after resubmission the cache
+follows the NEW proof path (replacement, not the rejected image); signed-URL
+failure stays in the loading/disabled state rather than rendering a broken
+link.
+
+**Test totals: 208 automated tests (22 files), all PASS; lint clean; build
+succeeds.**
+
+
+## 27. Phase 6B fix — rejection reason input focus (Modal focus stealing)
+
+### Owner-reported bug
+
+In the payment rejection dialog, typing one character into the reason
+textbox immediately lost focus; the leader had to click back into the
+textbox after every character.
+
+### Confirmed root cause
+
+`Modal`'s open-effect depended on `[isOpen, onClose]`. Every PaymentPage
+modal passes an inline arrow for `onClose`, so the prop got a new identity
+on every parent render — including every keystroke of the controlled reason
+textarea (each keystroke runs `setRejectReason`). Each re-render re-ran the
+effect, whose body calls `dialogRef.current?.focus()`, yanking focus from
+the textarea to the dialog container. The same pattern affected the proof
+preview modal (state changes from URL refresh) and could affect any modal
+with internal controlled state; modals without internal state (verify,
+SplitPage lock) were unaffected in practice.
+
+### Fix (`src/components/common/Modal.jsx` only)
+
+`onClose` is now held in a ref (updated on every render) and the focus/
+Escape effect depends only on `[isOpen]`. Escape, backdrop click, and the
+close button all call the latest `onClose` via the ref. Focus moves into
+the dialog exactly once per open and returns to the trigger on close.
+
+### Verification (jsdom regression suite; owner re-test pending)
+
+`tests/rejectReasonFocus.test.jsx` (4 tests): continuous typing of
+"Please upload a clearer payment receipt." without re-clicking retains both
+focus and the full value; backspace, spaces, and paste-replacing-selection
+work mid-typing with cursor state preserved; the typed reason survives >10 s
+of dialog-open time across polling re-renders with changed payment data;
+the reject button stays disabled for whitespace-only reasons.
+
+**Test totals: 212 automated tests (23 files), all PASS; lint clean; build
+succeeds.** No database, RPC, storage, or financial-calculation changes.
+
+
+## 28. Phase 6B final acceptance and checkpoint (ACCEPTED)
+
+### Owner browser acceptance results
+
+- Initial two-person acceptance: 21/24 passed (proof-viewing failures
+  subsequently root-caused and fixed, §26).
+- Final payment workflow acceptance after the proof-viewing fix: **10/10
+  accepted** — initial and replacement proof images render correctly; the
+  proof preview modal closes and reopens; rejection and resubmission work;
+  verification and settlement totals are correct; the room automatically
+  becomes COMPLETED; the summary displays "All settled!".
+- Modal focus fix acceptance: **6/6 passed** — the rejection reason can be
+  typed continuously; backspace, spaces and pasted text work; focus and
+  content survive background polling; the member receives the correct
+  rejection reason.
+- The bank-app reminder was visually confirmed on the Payment page; the
+  confirmation-dialog reminder was verified through source and production
+  bundle inspection (not an owner browser dialog test).
+
+No outstanding known blocking failures. Phase 6B is officially accepted.
+
+### Fix summaries recorded
+
+1. **Leader proof viewing (stale closure)** — `loadPayments()` returned
+   nothing, so the poll passed the mount-time (empty) `payments` closure
+   value into `loadProofViews`; the signed-URL map stayed empty and the view
+   control never rendered. Fix: `loadPayments` returns fresh rows; initial
+   load and poll feed those rows to the proof-URL loader. Regression:
+   `tests/proofViewLifecycle.test.jsx`.
+2. **Proof preview modal** — replaced the external link with an in-app modal
+   (loading / image / actionable error states); "Try again" requests a fresh
+   300-second signed URL, handling expired links; reopening always
+   re-requests, so a resubmitted proof (new object path) always displays.
+3. **Modal focus stealing (unstable `onClose` dependency)** — the Modal
+   open-effect depended on `[isOpen, onClose]`; inline arrow `onClose` props
+   change identity on every parent render (every keystroke), re-running the
+   effect and refocusing the dialog container mid-typing. Fix: Modal keeps
+   `onClose` in a ref; the effect depends only on `[isOpen]`. Regression:
+   `tests/rejectReasonFocus.test.jsx`.
+
+### Security posture (verified)
+
+- Payment-proofs bucket stays **private**; RLS grants signed-URL access to
+  the submitting participant and the room leader only — fellow members and
+  outsiders receive 404/NoSuchKey (executed live, §25/§26).
+- Short-lived signed URLs (300 s); no public or permanent proof URLs; no
+  service-role credentials in the frontend; proofs are never sent to Gemini.
+- All payment mutations flow through SECURITY DEFINER RPCs with the room
+  advisory lock; direct payments/rooms writes remain denied (42501 executed).
+- Verified collection counts only VERIFIED payments, server-side; duplicate
+  verification is impossible by status precondition; auto-completion runs in
+  the same transaction as the final verification.
+
+### Scope of owner browser verification vs. backend verification
+
+Owner browser tests covered the two-member submit/reject/resubmit/verify/
+complete flow, proof viewing, focus behavior, totals, summary and refresh.
+The **multi-member (3+ participants)** and **all-zero-payable** settlement
+scenarios were verified through **live backend REST tests** (§25 checks L/M/N
+on fresh synthetic rooms), not owner browser sessions; automated regression
+tests additionally lock the completion math (`tests/paymentSettlement.test.js`).
+
+### Remaining limitations and deferred enhancements
+
+- Clean 00001→00015 migration replay on a fresh instance is a documented
+  **deployment preparation task** (Docker unavailable in the dev environment;
+  structural file-vs-applied equivalence verified instead). Related: the
+  sandbox `supabase_migrations` history table records 00001–00012 (migrator
+  path); 00013–00015 were applied via direct SQL execution and are live on
+  the sandbox but absent from that table — a fresh replay (or
+  `supabase migration repair`) reconciles this before production.
+- Magic-byte content sniffing only; no server-side re-encoding of proofs.
+- No per-user rate limiting on proof uploads; no proof image history UI
+  (rejected objects are retained in storage but not browsable).
+- Polling (5 s, visibility-gated) rather than realtime; realtime remains a
+  backlog item.
+- Legacy `adjustTotalSen` null field in the lock_bill response (backlog).
+
+**Final automated totals: 212 tests across 23 files, all PASS; lint clean;
+production build succeeds.**

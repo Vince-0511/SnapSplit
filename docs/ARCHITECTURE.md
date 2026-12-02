@@ -58,12 +58,23 @@ WAITING → SELECTING → LOCKED → SETTLING → COMPLETED
 Only the leader can publish the receipt, lock the bill and verify payments.
 State transitions are enforced server-side (not by disabled buttons).
 
-## Payment lifecycle
+## Payment lifecycle (implemented Phase 6B, migrations 00014/00015)
 
-`UNPAID` (no payments row) → `PENDING_VERIFICATION` (proof submitted) →
-`VERIFIED` or `REJECTED` (+ reason, member can resubmit).
-A screenshot never proves funds received — only the leader confirms after
-checking their banking app.
+`UNPAID` (no payments row) → `PENDING_VERIFICATION` (member `submit_payment`
+RPC with a proof already uploaded to the private payment-proofs bucket) →
+`VERIFIED` (leader `verify_payment`) or `REJECTED` (leader `reject_payment`,
+required reason; member reads the reason and resubmits a replacement proof).
+`VERIFIED` is terminal. The room transitions LOCKED → SETTLING on first
+submission, and → COMPLETED automatically (server-side, same transaction)
+when every participant with positive persisted `final_payable_sen` has a
+VERIFIED payment; zero-payable members never block completion. Leaders can
+also complete explicitly via `complete_room` (covers the no-payments case).
+A screenshot never proves funds received — the UI reminds the leader to
+confirm the actual incoming transaction in their banking app before
+verifying. Proof previews open in an in-app modal backed by short-lived
+(300 s) signed URLs with an explicit retry for expired links; the Modal
+component holds `onClose` in a ref so parent re-renders (per-keystroke state
+changes) never re-run its focus lifecycle.
 
 ## Security boundaries
 
