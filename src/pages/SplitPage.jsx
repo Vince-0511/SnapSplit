@@ -5,6 +5,7 @@ import {
 } from 'lucide-react'
 import Button from '../components/common/Button'
 import Card from '../components/common/Card'
+import NextStepCard from '../components/common/NextStepCard'
 import Modal from '../components/common/Modal'
 import LoadingSpinner from '../components/common/LoadingSpinner'
 import StatusBadge from '../components/common/StatusBadge'
@@ -249,17 +250,22 @@ function SplitPage() {
 
   if (!receipt) {
     return (
-      <Card>
-        <h2 className="font-semibold">Split</h2>
-        <p className="mt-1 text-sm text-ink-secondary">
-          No receipt has been published yet. Claim items once the leader
-          publishes it on the Receipt tab.
-        </p>
-      </Card>
+      <NextStepCard
+        title="Waiting for the receipt"
+        description={isLeader
+          ? 'Publish the receipt on the Receipt tab and everyone can start claiming items here.'
+          : 'The leader has not published a receipt yet. Once it is published, claim your items here.'}
+        actionLabel="Go to Receipt"
+        onAction={() => { window.location.href = `${window.location.pathname.replace('/split', '')}/receipt` }}
+      />
     )
   }
 
   if (isLocked) {
+    const myLocked = participants.find((p) => p.id === me?.id)
+    const expectedCollection = participants
+      .filter((p) => p.role !== 'LEADER')
+      .reduce((sum, p) => sum + (p.final_payable_sen ?? 0), 0)
     return (
       <div className="flex flex-col gap-4">
         <Card>
@@ -271,6 +277,34 @@ function SplitPage() {
             These amounts are final and cannot be changed.
           </p>
         </Card>
+        {myLocked && myLocked.role === 'LEADER' ? (
+          <Card className="border border-primary/30 bg-primary-soft/40">
+            <p className="text-sm text-ink-secondary">You paid the bill — nothing to pay yourself.</p>
+            <p className="mt-1 text-sm">
+              Expected collection from members:
+              <span className="ml-1 text-xl font-bold text-primary">
+                {formatMYR(expectedCollection)}
+              </span>
+            </p>
+            <p className="mt-1 text-xs text-ink-secondary">
+              Your own consumption share ({formatMYR(myLocked.final_share_sen ?? 0)}) is already covered.
+            </p>
+          </Card>
+        ) : myLocked && (myLocked.final_payable_sen ?? 0) === 0 ? (
+          <Card className="border border-primary/30 bg-primary-soft/40">
+            <p className="text-sm font-medium text-primary-dark">No payment required</p>
+            <p className="mt-1 text-sm text-ink-secondary">
+              Your share is RM 0.00 — nothing to pay.
+            </p>
+          </Card>
+        ) : myLocked ? (
+          <Card className="border border-primary/30 bg-primary-soft/40">
+            <p className="text-sm text-ink-secondary">You owe the leader</p>
+            <p className="mt-1 text-3xl font-bold text-primary">
+              {formatMYR(myLocked.final_payable_sen ?? 0)}
+            </p>
+          </Card>
+        ) : null}
         {participants.map((p) => {
           const food = foodSubtotals[p.id]?.sen ?? 0
           const adj = adjustmentBreakdown[p.id] ?? {}
@@ -321,9 +355,7 @@ function SplitPage() {
         }}>
           Proceed to payment
         </Button>
-        <p className="text-center text-xs text-ink-secondary">
-          Payment proof submission and leader verification are Phase 6 features.
-        </p>
+
       </div>
     )
   }

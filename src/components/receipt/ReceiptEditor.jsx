@@ -50,7 +50,7 @@ function AmountInput({ label, value, onChange, error, hint, signed = false }) {
         ) : value === null ? (
           !signed && (
             <button type="button" onClick={markZero}
-              className="text-xs font-medium text-primary hover:underline">
+              className="min-h-8 rounded-full border border-primary/40 bg-primary-soft/50 px-2.5 text-xs font-semibold text-primary-dark hover:bg-primary-soft">
               This is 0
             </button>
           )
@@ -178,6 +178,10 @@ export default function ReceiptEditor({
   // The confirmation lives in the draft store (reset on any edit); the
   // checkbox is a controlled input over that state — never local.
   const meta = STATUS_META[validation.status]
+  // Mini-stepper: Upload happens on the page before this editor mounts;
+  // Check = reconciliation READY; Publish = confirmed + published upstream.
+  const stepIndex = (publishing || confirmed && validation.status === 'READY') ? 2
+    : validation.status === 'READY' ? 1 : 0
 
   return (
     <div className="flex flex-col gap-4">
@@ -186,6 +190,19 @@ export default function ReceiptEditor({
           <h2 className="font-semibold">Review & edit receipt</h2>
           <StatusBadge tone={meta.tone} label={meta.label} />
         </div>
+        <ol className="mt-2 flex items-center gap-1 text-xs" aria-label="Receipt steps">
+          {['Upload', 'Check', 'Publish'].map((label, i) => (
+            <li key={label} className="flex items-center gap-1">
+              <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold
+                ${i < stepIndex ? 'bg-primary-soft text-primary-dark'
+                  : i === stepIndex ? 'bg-primary text-white'
+                    : 'bg-page text-ink-secondary'}`}>
+                {i < stepIndex ? '✓' : i + 1} {label}
+              </span>
+              {i < 2 && <span aria-hidden="true" className="text-line">→</span>}
+            </li>
+          ))}
+        </ol>
         {previewUrl && (
           <details className="mt-2">
             <summary className="flex cursor-pointer items-center gap-1.5 text-sm font-medium text-primary">
@@ -266,11 +283,38 @@ export default function ReceiptEditor({
             Calculated total: <span className="font-medium text-ink">{formatMYR(validation.calculatedTotalSen)}</span>
           </p>
         )}
-        {validation.warnings.length > 0 && (
-          <ul className="mt-2 list-disc pl-5 text-sm text-warning space-y-0.5" role="alert">
-            {validation.warnings.map((w, i) => <li key={i}>{w}</li>)}
-          </ul>
-        )}
+        {(() => {
+          const UNRESOLVED_RE = /^Unresolved: (.+?) —/
+          const unresolved = validation.warnings
+            .map((w) => w.match(UNRESOLVED_RE)?.[1]).filter(Boolean)
+          const other = validation.warnings.filter((w) => !UNRESOLVED_RE.test(w))
+          if (unresolved.length === 0 && other.length === 0) return null
+          return (
+            <div className="mt-2 rounded-xl bg-amber-50 p-3" role="alert">
+              {unresolved.length > 0 && (
+                <>
+                  <p className="text-sm font-medium text-warning">
+                    {unresolved.length} amount{unresolved.length === 1 ? '' : 's'} still
+                    empty — fill them in, or use "This is 0" if the receipt shows zero:
+                  </p>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {unresolved.map((label) => (
+                      <span key={label}
+                        className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-warning">
+                        {label}
+                      </span>
+                    ))}
+                  </div>
+                </>
+              )}
+              {other.length > 0 && (
+                <ul className="list-disc pl-5 text-sm text-warning space-y-0.5">
+                  {other.map((w, i) => <li key={i}>{w}</li>)}
+                </ul>
+              )}
+            </div>
+          )
+        })()}
       </Card>
 
       <Card>

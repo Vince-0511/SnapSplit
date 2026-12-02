@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  Copy, Check, Upload, Download, QrCode, Lock, Image as ImageIcon, X, Clock,
+  Copy, Check, Upload, Download, QrCode, Image as ImageIcon, X, Clock,
 } from 'lucide-react'
 import Button from '../components/common/Button'
 import Card from '../components/common/Card'
 import Modal from '../components/common/Modal'
+import NextStepCard from '../components/common/NextStepCard'
 import StatusBadge from '../components/common/StatusBadge'
 import LoadingSpinner from '../components/common/LoadingSpinner'
 import { useRoom } from '../hooks/useRoom'
@@ -347,17 +348,14 @@ function PaymentPage() {
 
   if (!isLocked && !isMock) {
     return (
-      <Card>
-        <h2 className="font-semibold">Payment</h2>
-        <p className="mt-1 flex items-center gap-1.5 text-sm text-ink-secondary">
-          <Lock aria-hidden="true" className="size-4" />
-          Payment is available once the leader locks the bill on the Split tab.
-        </p>
-        <Button variant="secondary" className="mt-3"
-          onClick={() => { window.location.href = `${window.location.pathname.replace('/payment', '')}/split` }}>
-          Back to Split
-        </Button>
-      </Card>
+      <NextStepCard
+        title="Waiting for the bill to lock"
+        description={isLeader
+          ? 'Payment opens once you lock the bill on the Split tab — after every item is claimed and confirmed.'
+          : 'Payment opens once the leader locks the bill. Check the Split tab to confirm your share.'}
+        actionLabel="Go to Split"
+        onAction={() => { window.location.href = `${window.location.pathname.replace('/payment', '')}/split` }}
+      />
     )
   }
 
@@ -409,8 +407,13 @@ function PaymentPage() {
         <Card>
           <div className="flex items-center justify-between">
             <h3 className="font-semibold">Member payments</h3>
-            {room?.status === 'SETTLING' && payingMembers.length > 0 && verifiedCount === payingMembers.length && null}
           </div>
+          {payments.length === 0 && payingMembers.length > 0 && !isCompleted && (
+            <p className="mt-1 text-sm text-ink-secondary">
+              Waiting for the first payment proof — members submit after paying
+              via your QR.
+            </p>
+          )}
           <p className="mt-1 text-xs text-warning">
             An uploaded image is NOT proof of payment — verify each transaction
             in your bank or e-wallet app before verifying.
@@ -428,6 +431,7 @@ function PaymentPage() {
                     <span className="flex items-center gap-2">
                       <span className="font-semibold">{formatMYR(m.final_payable_sen ?? 0)}</span>
                       <StatusBadge
+                        size="sm"
                         tone={zeroPayable ? 'neutral' : paymentTone(status)}
                         label={zeroPayable ? 'No payment required' : PAYMENT_STATUS_LABELS[status]}
                       />

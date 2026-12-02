@@ -31,8 +31,8 @@ function HomePage() {
   const navigate = useNavigate()
   return (
     <div className="flex flex-col gap-10">
-      {/* Hero */}
-      <section className="py-6 text-center sm:py-10">
+      {/* Hero — compact on mobile so the explainer is near the fold */}
+      <section className="pt-4 pb-2 text-center sm:py-10">
         <ReceiptText aria-hidden="true" className="mx-auto size-12 text-primary" />
         <h1 className="mt-3 text-3xl font-bold tracking-tight sm:text-4xl">SnapSplit</h1>
         <p className="mt-2 text-lg font-medium text-primary">Snap it. Split it. Settle it.</p>
@@ -41,7 +41,7 @@ function HomePage() {
           &quot;who owes what?&quot; messages. SnapSplit turns one receipt into a
           checklist everyone can claim from — and settles up with DuitNow QR.
         </p>
-        <div className="mx-auto mt-6 flex w-full max-w-sm flex-col gap-3 sm:flex-row sm:justify-center">
+        <div className="mx-auto mt-5 flex w-full max-w-sm flex-col gap-3 sm:flex-row sm:justify-center">
           <Button size="lg" className="sm:w-auto" onClick={() => navigate('/create')}>
             Create Room
           </Button>
@@ -56,7 +56,7 @@ function HomePage() {
         <h2 id="how-it-works" className="text-center text-xl font-semibold">
           How SnapSplit works
         </h2>
-        <div className="mt-4 grid gap-4 sm:grid-cols-3">
+        <div className="mt-4 grid gap-3 sm:grid-cols-3 sm:gap-4">
           {HOW_IT_WORKS.map(({ icon: Icon, title, description }) => (
             <Card key={title}>
               <Icon aria-hidden="true" className="size-7 text-primary" />

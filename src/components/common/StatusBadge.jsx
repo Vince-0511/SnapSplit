@@ -14,9 +14,10 @@ const toneClasses = {
   neutral: 'bg-page text-ink-secondary',
 }
 
-function StatusBadge({ tone = 'neutral', label }) {
+function StatusBadge({ tone = 'neutral', label, size = 'md' }) {
+  const sizeClass = size === 'sm' ? 'px-2 py-0.5 text-[11px]' : 'px-2.5 py-1 text-xs'
   return (
-    <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ${toneClasses[tone]}`}>
+    <span className={`inline-flex items-center rounded-full font-semibold ${sizeClass} ${toneClasses[tone]}`}>
       {label}
     </span>
   )

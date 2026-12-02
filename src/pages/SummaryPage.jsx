@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Check } from 'lucide-react'
 import Card from '../components/common/Card'
+import NextStepCard from '../components/common/NextStepCard'
 import StatusBadge from '../components/common/StatusBadge'
 import LoadingSpinner from '../components/common/LoadingSpinner'
 import { useRoom } from '../hooks/useRoom'
@@ -132,12 +133,12 @@ function SummaryPage() {
 
   if (!isLocked) {
     return (
-      <Card>
-        <h2 className="font-semibold">Settlement summary</h2>
-        <p className="mt-1 text-sm text-ink-secondary">
-          The settlement summary becomes available after the leader locks the bill.
-        </p>
-      </Card>
+      <NextStepCard
+        title="Waiting for the bill to lock"
+        description="The settlement summary becomes available after the leader locks the bill on the Split tab."
+        actionLabel="Go to Split"
+        onAction={() => { window.location.href = `${window.location.pathname.replace('/summary', '')}/split` }}
+      />
     )
   }
 
@@ -157,12 +158,22 @@ function SummaryPage() {
   return (
     <div className="flex flex-col gap-4">
       {isCompleted && (
-        <Card>
+        <Card className="border border-success/30 bg-green-50">
           <h2 className="font-semibold flex items-center gap-1.5 text-success">
             <Check aria-hidden="true" className="size-5" /> All settled!
           </h2>
           <p className="mt-1 text-sm text-ink-secondary">
             Every payment has been verified by {leader?.nickname ?? 'the leader'}.
+          </p>
+          <p className="mt-2 text-sm">
+            <span className="text-ink-secondary">Final bill: </span>
+            <span className="font-bold">{formatMYR(receipt?.total_sen ?? 0)}</span>
+            <span className="text-ink-secondary"> · collected: </span>
+            <span className="font-bold text-success">
+              {formatMYR(payments
+                .filter((pay) => pay.status === PAYMENT_STATUS.VERIFIED)
+                .reduce((s, pay) => s + (pay.amountSen ?? 0), 0))}
+            </span>
           </p>
         </Card>
       )}

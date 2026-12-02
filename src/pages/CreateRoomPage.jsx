@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, Link } from 'react-router-dom'
+import { ArrowLeft } from 'lucide-react'
 import Button from '../components/common/Button'
 import Card from '../components/common/Card'
 import Input from '../components/common/Input'
@@ -47,9 +48,16 @@ function CreateRoomPage() {
 
   return (
     <div className="mx-auto max-w-md">
-      <h1 className="text-2xl font-bold">Create a room</h1>
+      <Link to="/" className="inline-flex min-h-8 items-center gap-1 text-sm font-medium text-primary hover:underline">
+        <ArrowLeft aria-hidden="true" className="size-4" /> Back
+      </Link>
+      <h1 className="mt-2 text-2xl font-bold">Create a room</h1>
       <p className="mt-1 text-sm text-ink-secondary">
         You paid the bill? Create a room and invite your friends.
+      </p>
+      <p className="mt-2 text-sm text-ink-secondary">
+        Someone else paid?{' '}
+        <Link to="/join" className="font-medium text-primary hover:underline">Join their room instead</Link>
       </p>
       <Card className="mt-4">
         <form onSubmit={handleSubmit} className="flex flex-col gap-4" noValidate>

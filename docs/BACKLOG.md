@@ -60,3 +60,19 @@ deadline; revisit after submission.
   sandbox migration history table (00013–00015 applied via direct SQL are
   live but absent from supabase_migrations) — deployment preparation task;
   requires Docker or `supabase migration repair`.
+- ~~Phase 7: UI/UX audit + polish~~ **ACCEPTED** (7A audit → 7B implementation →
+  7C owner acceptance 29/29; final financial integration RM 64.60 = 30.15 +
+  34.45, auto-COMPLETED, All settled). RoomTabs + NextStepCard shipped;
+  warning-wall compaction; responsive at 320–1440. See docs/TESTING.md §29.
+
+## Phase 8 deployment preparation (planned — do not execute without approval)
+- Validate clean 00001→00015 migration replay on a fresh instance.
+- Reconcile sandbox migration history table for 00013–00015 (applied via
+  direct SQL; live but absent from supabase_migrations — use
+  `supabase migration repair` or a fresh replay).
+- Verify production database configuration (project ref, secrets, storage
+  buckets, Edge Function deployment).
+- Prepare secure production environment variables and Edge Function secrets
+  (GEMINI_API_KEY etc. — owner-managed, never in repo).
+- Prepare Vercel deployment (env vars VITE_SUPABASE_URL/PUBLISHABLE_KEY,
+  VITE_USE_MOCK_DATA=false, SPA rewrites for /room/:code routes).

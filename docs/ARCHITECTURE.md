@@ -76,6 +76,14 @@ verifying. Proof previews open in an in-app modal backed by short-lived
 component holds `onClose` in a ref so parent re-renders (per-keystroke state
 changes) never re-run its focus lifecycle.
 
+**Room chrome (Phase 7)**: `RoomTabs` renders the five room steps as an
+icon+label grid that fits 320px; done/upcoming styling derives only from
+room status and receipt availability — links are never disabled, and the
+"not available yet" screens remain the tab content. `NextStepCard` provides
+role-aware guidance in every waiting state. All Phase 7 changes are
+presentation-only: routing, authorization, RPCs and financial logic are
+untouched.
+
 ## Security boundaries
 
 | Layer | What it enforces |

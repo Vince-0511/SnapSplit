@@ -1,6 +1,8 @@
+import { useNavigate } from 'react-router-dom'
 import { Crown, RefreshCw, User } from 'lucide-react'
 import Card from '../components/common/Card'
 import EmptyState from '../components/common/EmptyState'
+import NextStepCard from '../components/common/NextStepCard'
 import StatusBadge from '../components/common/StatusBadge'
 import { useRoom } from '../hooks/useRoom'
 import { PARTICIPANT_ROLE } from '../utils/constants'
@@ -10,7 +12,8 @@ import { PARTICIPANT_ROLE } from '../utils/constants'
  * Role indicators are UX only; database authorization remains authoritative.
  */
 function RoomPage() {
-  const { participants, me, isLeader, isMock, refresh } = useRoom()
+  const { room, participants, me, isLeader, isMock, refresh } = useRoom()
+  const navigate = useNavigate()
 
   return (
     <div className="flex flex-col gap-4">
@@ -55,19 +58,20 @@ function RoomPage() {
         )}
       </Card>
 
-      <Card>
-        <h2 className="font-semibold">Next step</h2>
-        <p className="mt-1 text-sm text-ink-secondary">
-          {isLeader
-            ? 'Go to the Receipt tab to prepare the bill. Upload the receipt, then publish it so everyone can claim their items.'
-            : 'Wait for the leader to publish the receipt. You will be able to claim your items in the Split tab.'}
-        </p>
+      <NextStepCard
+        title="Next step"
+        description={isLeader
+          ? 'Go to the Receipt tab to prepare the bill. Upload the receipt, then publish it so everyone can claim their items.'
+          : 'Wait for the leader to publish the receipt. You will be able to claim your items in the Split tab.'}
+        actionLabel={isLeader ? 'Go to Receipt' : undefined}
+        onAction={isLeader ? () => navigate(`/room/${room.code}/receipt`) : undefined}
+      >
         {isMock && (
           <p className="mt-2 text-xs text-ink-secondary">
             Mock demo — participant data is sample data.
           </p>
         )}
-      </Card>
+      </NextStepCard>
     </div>
   )
 }

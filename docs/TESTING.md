@@ -1305,3 +1305,79 @@ tests additionally lock the completion math (`tests/paymentSettlement.test.js`).
 
 **Final automated totals: 212 tests across 23 files, all PASS; lint clean;
 production build succeeds.**
+
+
+## 29. Phase 7 — UI/UX audit, implementation and final acceptance (ACCEPTED)
+
+### Phase 7A audit (planning only, no code changes)
+
+Browser inspection of the live dev server at 390/768/1440 (landing, Create,
+Join, live room join, lobby, all four room tabs, receipt editor) plus source
+review of all pages, layouts and shared components. Key findings: tab bar
+clipped "Summary" at 390px; no workflow-stage sense in room navigation;
+pre-lock tab screens were dead ends without next-step actions; the receipt
+editor's reconciliation block rendered up to six near-identical "Unresolved"
+warning bullets; "1 participants" plural bug; overall visual system
+(tokens, cards, typography, touch targets, a11y basics) judged already
+on-target for the minimalist iPhone-inspired brief.
+
+### Phase 7B implementation (presentation-only changes)
+
+- **RoomTabs** (new `src/components/room/RoomTabs.jsx`): icon + label 5-column
+  grid replacing the scrolling pill row — all five tabs visible and usable at
+  320px. Done/upcoming styling derives ONLY from `room.status` and receipt
+  availability; every link remains navigable (no aria-disabled), existing
+  "not available yet" screens remain tab content; aria-current via NavLink.
+  Adopted in `RoomLayout`, which also gained singular/plural participant
+  wording and a larger invite chip.
+- **NextStepCard** (new shared component): role-aware "what happened / what's
+  next / who acts / navigate" card. Adopted in the lobby (leader gets
+  "Go to Receipt"), Split pre-publish, Payment pre-lock, and Summary pre-lock.
+- **Receipt editor**: the repeated "Unresolved: X — …" bullets collapsed into
+  one summary line with per-field chips; warning payloads in
+  `receiptEditor.js` untouched (display-only); "This is 0" became a tappable
+  chip; leader mini-stepper Upload → Check → Publish derived from validation
+  status + confirmation. The confirmation checkbox position was RETAINED (it
+  already sat adjacent to the financial fields; relocating it was
+  unnecessary — decision recorded here per the audit's P0-3b).
+- **Split locked view**: hero card — member sees "You owe the leader" with
+  the persisted payable in large type (or "No payment required" at RM 0);
+  leader sees expected collection with their own share explicitly not framed
+  as owed. Stale "Phase 6 features" footer removed.
+- **Landing/Create/Join**: compact hero (explainer near the fold on mobile);
+  Back links; Create↔Join cross-links.
+- **Payment (leader)**: "waiting for first proofs" hint; StatusBadge
+  `size="sm"` for dense member rows. Bank-app reminder unchanged.
+- **Summary (completed)**: green-tinted "All settled!" card with final bill
+  and collected totals.
+
+### Phase 7C owner acceptance — 29/29 PASSED (0 failed, 0 untested)
+
+Complete two-person workflow in independent normal Chrome and Incognito
+sessions. Breakdown: landing/room creation 4/4; navigation and guidance 4/4;
+receipt experience 5/5; split and financial summary 5/5; payment and
+settlement 8/8; final UI quality 3/3.
+
+**Financial integration results (manual receipt entry, synthetic payment
+evidence — AI extraction and real money transfers were NOT exercised in
+Phase 7C):**
+- Merchant Campus Cafe, receipt total RM 64.60
+- Leader's own share RM 30.15
+- Member's final payable RM 34.45 (6460 = 3015 + 3445, exact sen conservation)
+- Verified collection RM 34.45; outstanding RM 0.00
+- Room auto-reached COMPLETED; summary displayed "All settled!"
+
+Owner also confirmed: all five tabs visible at 320px and 390px; no horizontal
+overflow at 320/390/768/1024/1440; receipt editor improvements, individual/
+quantity/shared allocations, payment QR and proof viewing, stable rejection
+focus, reject/resubmit/verify flows, and refresh persistence of the
+completed room and financial values all work.
+
+### Automated coverage added
+
+`tests/roomTabsNextStep.test.jsx` (7 tests): all tabs navigable links; no
+aria-disabled on upcoming tabs; aria-current on the active route; muted vs
+done styling per room status; receipt-published marks Split reachable;
+NextStepCard renders title/description/action; omits the button for pure
+member waiting states. Suite total: **219 tests / 24 files, all PASS; lint
+clean; production build succeeds.**

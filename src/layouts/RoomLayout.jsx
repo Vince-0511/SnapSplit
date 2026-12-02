@@ -1,6 +1,6 @@
-import { Outlet, NavLink, Navigate } from 'react-router-dom'
+import { Outlet, Navigate } from 'react-router-dom'
 import { Copy, Check, ReceiptText, RefreshCw } from 'lucide-react'
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useParams } from 'react-router-dom'
 import { useRoom } from '../hooks/useRoom'
 import { ROOM_STATUS_LABELS } from '../utils/constants'
@@ -8,26 +8,47 @@ import StatusBadge from '../components/common/StatusBadge'
 import MockModeBanner from '../components/common/MockModeBanner'
 import LoadingSpinner from '../components/common/LoadingSpinner'
 import Card from '../components/common/Card'
+import RoomTabs from '../components/room/RoomTabs'
+import { supabase } from '../lib/supabase'
+import { USE_MOCK_DATA } from '../utils/constants'
 
 /**
  * RoomLayout — shell for pages inside a room (/room/:code/...).
  * Live mode: shows loading and membership states; unknown code or missing
  * membership routes the visitor to the join page WITHOUT exposing any room
  * information. Mock mode keeps the banner + demo behaviour.
+ *
+ * Phase 7B: step navigation moved into RoomTabs (fits 320px, done/upcoming
+ * visual states derived from room status); singular/plural participant
+ * wording; invite chip enlarged for easy mobile sharing.
  */
-
-const ROOM_STEPS = [
-  { path: '', label: 'Lobby' },
-  { path: 'receipt', label: 'Receipt' },
-  { path: 'split', label: 'Split' },
-  { path: 'payment', label: 'Payment' },
-  { path: 'summary', label: 'Summary' },
-]
-
 function RoomLayout() {
   const { code } = useParams()
   const { room, participants, loading, error, refresh } = useRoom()
   const [copied, setCopied] = useState(false)
+  const [receiptPublished, setReceiptPublished] = useState(false)
+
+  // Receipt availability drives the RoomTabs "done" states. A lightweight
+  // read that re-runs when the room identity or status changes.
+  useEffect(() => {
+    let cancelled = false
+    async function checkReceipt() {
+      if (USE_MOCK_DATA || !room?.id) return
+      try {
+        const { data } = await supabase
+          .from('receipts')
+          .select('id')
+          .eq('room_id', room.id)
+          .eq('status', 'published')
+          .maybeSingle()
+        if (!cancelled) setReceiptPublished(Boolean(data?.id))
+      } catch {
+        // Non-critical chrome; leave the previous value.
+      }
+    }
+    checkReceipt()
+    return () => { cancelled = true }
+  }, [room?.id, room?.status])
 
   if (loading) {
     return (
@@ -54,6 +75,8 @@ function RoomLayout() {
     }
   }
 
+  const participantCount = participants.length
+
   return (
     <div className="flex min-h-screen flex-col">
       <MockModeBanner />
@@ -63,11 +86,13 @@ function RoomLayout() {
             <div className="min-w-0">
               <h1 className="truncate font-bold text-ink">{room.name}</h1>
               <p className="flex items-center gap-1.5 text-sm text-ink-secondary">
-                <ReceiptText aria-hidden="true" className="size-3.5 text-primary" />
-                Room <span className="font-mono font-semibold text-ink">{room.code}</span>
+                <ReceiptText aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
+                <span className="truncate">
+                  Room <span className="font-mono font-semibold text-ink">{room.code}</span>
+                </span>
                 <button type="button" onClick={copyInviteLink}
                   aria-label="Copy invitation link"
-                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-primary hover:bg-primary-soft">
+                  className="inline-flex min-h-8 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-primary hover:bg-primary-soft">
                   {copied ? <Check aria-hidden="true" className="size-3.5" /> : <Copy aria-hidden="true" className="size-3.5" />}
                   {copied ? 'Copied' : 'Invite'}
                 </button>
@@ -76,22 +101,11 @@ function RoomLayout() {
             <div className="flex flex-col items-end gap-1">
               <StatusBadge tone="info" label={ROOM_STATUS_LABELS[room.status] ?? room.status} />
               <span className="text-xs text-ink-secondary">
-                {participants.length} participants
+                {participantCount} {participantCount === 1 ? 'participant' : 'participants'}
               </span>
             </div>
           </div>
-          {/* Step navigation — horizontal tabs, scrollable on tiny screens */}
-          <nav aria-label="Room steps" className="-mx-1 mt-3 flex gap-1 overflow-x-auto pb-1">
-            {ROOM_STEPS.map((step) => (
-              <NavLink key={step.path} to={step.path === '' ? `/room/${room.code}` : `/room/${room.code}/${step.path}`}
-                end={step.path === ''}
-                className={({ isActive }) =>
-                  `whitespace-nowrap rounded-full px-3.5 py-1.5 text-sm font-medium min-h-9 inline-flex items-center
-                   ${isActive ? 'bg-primary text-white' : 'text-ink-secondary hover:bg-page'}`}>
-                {step.label}
-              </NavLink>
-            ))}
-          </nav>
+          <RoomTabs roomCode={room.code} roomStatus={room.status} receiptPublished={receiptPublished} />
         </div>
       </header>
       <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-6">
