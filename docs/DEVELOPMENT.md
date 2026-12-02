@@ -54,3 +54,48 @@
 - Publication failure preserves the draft with the server's error message.
 - Duplicate publication is impossible (unique active-receipt index + RPC
   check).
+
+## Vercel deployment (Phase 8D)
+
+The repo is Vercel-ready. One config file (`vercel.json`) provides the SPA
+rewrite; everything else is set in the Vercel dashboard.
+
+**vercel.json** — serves `index.html` for any path that doesn't match a static
+asset, so nested routes (`/room/:code/...`, `/join?code=...`) work on direct
+navigation and refresh:
+
+```json
+{ "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }] }
+```
+
+**Dashboard settings** (auto-detected values are correct; verify):
+- Framework: Vite · Root: repository root · Production branch: `main`
+- Install: `npm ci` · Build: `npm run build` · Output: `dist`
+
+**Environment variables** (Project Settings → Environment Variables,
+Production + Preview):
+- `VITE_SUPABASE_URL` = `https://idzeyakohljkardjyzwx.supabase.co`
+- `VITE_SUPABASE_PUBLISHABLE_KEY` = the production publishable key (from
+  Supabase → Settings → API keys; publishable/anon only — the client code
+  refuses service-role-shaped keys at startup)
+- `VITE_USE_MOCK_DATA` = `false`
+- (`VITE_APP_URL` is documented in `.env.example` but unused by the code —
+  optional.)
+
+**After the first deploy** (Phase 8D continuation):
+1. Copy the exact production origin (e.g. `https://<project>.vercel.app` or
+   the custom domain) and set the Edge Function CORS allowlist:
+   `supabase secrets set ALLOWED_ORIGINS="https://<origin>" --project-ref idzeyakohljkardjyzwx`
+   (no redeploy needed — secrets are read per invocation).
+2. Invite links are built from `window.location.origin` at runtime
+   (`RoomLayout`), so they automatically use the deployed domain.
+3. No server-side credentials are needed by the frontend — the Gemini key
+   lives in Supabase Secrets; the build contains only the publishable key.
+
+**Verification note (Phase 8D.1):** `vite preview` confirms the *build
+output* serves nested routes (it has SPA fallback built in), but it is a
+local check only. Actual Vercel routing behavior — the rewrite handling
+direct navigation and refresh on `/room/:code/...` — must be verified
+against the deployed URL in Phase 8E (load the invite link directly, refresh
+a nested route, confirm assets load). The `vercel.json` rewrite is what
+provides this on Vercel.
