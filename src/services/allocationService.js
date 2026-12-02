@@ -126,6 +126,24 @@ export async function joinShare(roomId, portionId, weight = 1) {
   }
 }
 
+/** Confirm allocations at the current financial revision (Phase 5B). */
+export async function confirmAllocations(roomId, expectedRevision) {
+  if (USE_MOCK_DATA) {
+    await delay()
+    return { confirmed: true }
+  }
+  try {
+    const { data, error } = await supabase.rpc('confirm_allocations', {
+      p_room_id: roomId,
+      p_expected_revision: expectedRevision,
+    })
+    if (error) throw error
+    return data
+  } catch (err) {
+    throw new Error(friendly('Confirm', err), { cause: err })
+  }
+}
+
 /** Remove your own claim from a portion. */
 export async function releaseShare(roomId, portionId) {
   if (USE_MOCK_DATA) {

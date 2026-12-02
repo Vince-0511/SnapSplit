@@ -901,3 +901,46 @@ RESOLVED** — verified live in the owner's Incognito session.
 | 10 | Cross-browser synchronization | PASS |
 | 11 | Refresh persistence | PASS |
 | 12 | Full allocation without exceeding quantities | PASS |
+
+
+### Owner manual acceptance (Phase 5B) — 12/13 PASS
+
+**Performed by the project owner** (Chrome + Incognito, independent sessions).
+
+| # | Test | Result (owner) |
+|---|---|---|
+| 1 | Full financial breakdown | PASS |
+| 2 | Correct individual final shares | PASS |
+| 3 | Exact reconciliation with published receipt total | PASS |
+| 4 | Independent participant confirmation | PASS |
+| 5 | Confirmation synchronization | PASS |
+| 6 | Confirmation invalidation after allocation changes | PASS |
+| 7 | Locking blocked until everyone confirms | PASS |
+| 8 | Leader-only locking controls | PASS |
+| 9 | Successful bill locking | PASS |
+| 10 | Consistent locked amounts across both browsers | PASS |
+| 11 | Claiming disabled after locking | PASS |
+| 12 | Locked summary persists after refresh | PASS |
+| 13 | Proceed to payment opens the Payment page | **FAIL** — deferred to Phase 6A |
+
+### Confirmation bug (root cause and resolution)
+
+**Bug:** Neither leader nor member could confirm their shares — the "Confirm
+my share" button was visible but the RPC call silently failed.
+
+**Root cause:** `RoomContext` selected rooms without `financial_revision` —
+`room.financial_revision` was `undefined` in the confirm button handler, so
+`confirmAllocations(roomId, undefined)` was sent and the RPC rejected it.
+Additionally, `myConfirmed` was local state that never synced with the DB.
+
+**Fix:** Added `financial_revision` to the room select; confirmation status
+now derives from `me?.confirmed` (DB-backed via RoomContext polling) instead
+of local state.
+
+### Calculation parity (executed)
+
+Server-side `lock_bill` and client-side `SplitPage` use the same algorithm:
+exact integer division with largest-remainder distribution (participant-id
+tie-break) for line totals, then proportional receipt-level adjustments.
+Scenario B verified: Alice 3476 + Bob 3911 = 7387 sen (RM73.87) — exact
+conservation, no lost or duplicated sen.

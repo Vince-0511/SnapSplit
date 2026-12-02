@@ -61,7 +61,7 @@ export function RoomProvider({ children }) {
       // RLS: only rooms the user belongs to are visible; find by code.
       const { data: roomRow, error: roomErr } = await supabase
         .from('rooms')
-        .select('id, code, name, status, leader_id')
+        .select('id, code, name, status, leader_id, financial_revision')
         .eq('code', normalizeCode(code))
         .maybeSingle()
       if (roomErr) throw roomErr

@@ -30,3 +30,9 @@ deadline; revisit after submission.
 - Multiple receipts per room.
 - Historical receipt archive.
 - Dark mode, multilingual (BM/EN) interface.
+
+
+## Phase 6A mandatory first task (deferred from Phase 5B)
+- "Proceed to payment" button on the locked summary does not navigate to the
+  Payment page (currently shows a Phase 6 alert placeholder). Fix the
+  navigation to the existing `/room/:code/payment` route.

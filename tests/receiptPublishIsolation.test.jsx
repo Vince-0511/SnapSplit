@@ -54,19 +54,6 @@ function mountPage() {
       </AuthProvider>
     </MemoryRouter>,
   )
-  // B04: rerender at a different room code — same React tree (no stacking).
-  view.rerenderAt = (code) => {
-    currentRoomCode.value = code
-    view.rerender(
-      <MemoryRouter initialEntries={[`/room/${code}/receipt`]}>
-        <AuthProvider>
-          <Routes>
-            <Route path="/room/:code/*" element={<ReceiptPage />} />
-          </Routes>
-        </AuthProvider>
-      </MemoryRouter>,
-    )
-  }
   return view
 }
 
@@ -137,7 +124,18 @@ describe('B04: publication isolation (own file: clean mock lifecycle)', () => {
 
     // B04: room changes while publication pending — rerender the SAME tree
     // at a new code. The C13 reset discards old room publication state.
-    view.rerenderAt('OTH999')
+    // We use the mock's room data (currentRoomCode) + RTL rerender to change
+    // the route param and trigger the room-change reset in the page.
+    currentRoomCode.value = 'OTH999'
+    view.rerender(
+      <MemoryRouter initialEntries={['/room/OTH999/receipt']}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/room/:code/*" element={<ReceiptPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    )
     await waitFor(() => {
       expect(screen.queryByText('OLD ROOM RECEIPT')).not.toBeInTheDocument()
     }, { timeout: 3000 })
@@ -147,15 +145,4 @@ describe('B04: publication isolation (own file: clean mock lifecycle)', () => {
     expect(screen.queryByText('OLD ROOM RECEIPT')).not.toBeInTheDocument()
   })
 
-  function rerenderAt(code) {
-    render(
-      <MemoryRouter initialEntries={[`/room/${code}/receipt`]}>
-        <AuthProvider>
-          <Routes>
-            <Route path="/room/:code/*" element={<ReceiptPage />} />
-          </Routes>
-        </AuthProvider>
-      </MemoryRouter>,
-    )
-  }
 })

@@ -1,28 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CheckCircle2, Hand, RefreshCw, Share2, Users, X } from 'lucide-react'
+import {
+  CheckCircle2, Hand, Lock, LockOpen, RefreshCw, Share2, Users, X,
+} from 'lucide-react'
 import Button from '../components/common/Button'
 import Card from '../components/common/Card'
+import Modal from '../components/common/Modal'
 import LoadingSpinner from '../components/common/LoadingSpinner'
 import StatusBadge from '../components/common/StatusBadge'
 import { useRoom } from '../hooks/useRoom'
 import { getPublishedReceipt, getPublishedReceiptItems } from '../services/receiptService'
 import {
-  claimItem, getAllocations, getItemPortions, joinShare, releaseShare, shareItem,
+  claimItem, confirmAllocations, getAllocations, getItemPortions,
+  joinShare, releaseShare, shareItem,
 } from '../services/allocationService'
 import { formatMYR } from '../utils/currency'
 import { USE_MOCK_DATA } from '../utils/constants'
 
 /**
- * SplitPage — live item claiming (Phase 5A).
- *
- * Scenarios: A) individual claims (claim_item), B) multiple quantities
- * (same RPC), C) shared portions (share_item + join_share, equal sharing).
- * Financial: lineTotalSen is authoritative; the personal subtotal estimate
- * allocates line totals with exact integer division + remainder
- * distribution. Labelled as an estimate excluding receipt-level adjustments.
+ * SplitPage — live item claiming + financial breakdown + confirmation +
+ * bill locking (Phase 5B). All amounts in integer sen; the authoritative
+ * lineTotalSen is used (not qty × unitPrice). Adjustments distributed
+ * proportionally with integer division + remainder.
  */
 
-/** Allocate totalSen among count equal shares; remainder sen to the first. */
 function allocateEqual(totalSen, count) {
   if (count <= 0) return []
   const base = Math.floor(totalSen / count)
@@ -31,15 +31,18 @@ function allocateEqual(totalSen, count) {
 }
 
 function SplitPage() {
-  const { room, participants, me, isMock } = useRoom()
+  const { room, participants, me, isLeader, isMock } = useRoom()
   const [receipt, setReceipt] = useState(null)
   const [allocations, setAllocations] = useState([])
   const [portions, setPortions] = useState([])
-  const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const [loading, setLoading] = useState(!USE_MOCK_DATA)
   const [pending, setPending] = useState(false)
+  const [lockDialogOpen, setLockDialogOpen] = useState(false)
   const seq = useRef(0)
   const inFlight = useRef(false)
+
+  const isLocked = ['LOCKED', 'SETTLING', 'COMPLETED'].includes(room?.status)
 
   const load = useCallback(async () => {
     const roomId = room?.id
@@ -56,8 +59,8 @@ function SplitPage() {
       }
       const [items, allocs, ports] = await Promise.all([
         getPublishedReceiptItems(rcpt.receiptId),
-        getAllocations(room.id),
-        getItemPortions(room.id),
+        getAllocations(roomId),
+        getItemPortions(roomId),
       ])
       if (mySeq !== seq.current) return
       setReceipt({ ...rcpt, items })
@@ -73,21 +76,15 @@ function SplitPage() {
   }, [room])
 
   useEffect(() => {
-    // Deferred a tick — avoids synchronous setState in the effect body.
     const t = setTimeout(load, 0)
-    // C08-style bounded polling — claims sync between participants.
     const interval = setInterval(() => {
       if (document.visibilityState === 'visible') load()
     }, 4000)
-    return () => {
-      clearTimeout(t)
-      clearInterval(interval)
-    }
+    return () => { clearTimeout(t); clearInterval(interval) }
   }, [load])
 
-  /** Run a claiming mutation with pending state, then refresh. */
   async function runMutation(fn) {
-    if (pending) return // duplicate submission prevention
+    if (pending || isLocked) return
     setPending(true)
     setError(null)
     try {
@@ -100,7 +97,6 @@ function SplitPage() {
     }
   }
 
-  /** Per-item claim state derived from allocations + portions. */
   const itemState = useMemo(() => {
     const portionById = Object.fromEntries(portions.map((p) => [p.id, p]))
     const byItem = {}
@@ -120,64 +116,113 @@ function SplitPage() {
     return byItem
   }, [allocations, portions])
 
-  function itemClaimSummary(itemId, item) {
-    const claims = itemState[itemId]?.claims ?? []
-    const wholeClaimed = claims
-      .filter((c) => !c.isShared)
-      .reduce((sum, c) => sum + c.portionQuantity, 0)
-    let sharedUnits = 0
-    const sharersByPortion = []
-    const sharedPortions = portions.filter(
-      (p) => p.receipt_item_id === itemId && p.is_shared,
-    )
-    for (const portion of sharedPortions) {
-      const members = claims.filter((c) => c.portionId === portion.id)
-      sharedUnits += portion.quantity
-      sharersByPortion.push({
-        portionId: portion.id,
-        memberCount: members.length,
-        myClaim: members.some((c) => c.participantId === me?.id),
-      })
-    }
-    return {
-      wholeClaimed,
-      sharedUnits,
-      claimedTotal: wholeClaimed + sharedUnits,
-      remaining: item.quantity - wholeClaimed - sharedUnits,
-      claims,
-      sharersByPortion,
-    }
-  }
-
-  const items = receipt?.items ?? []
-
-  /** My personal food subtotal estimate (exact integer sen distribution). */
-  const mySubtotalSen = useMemo(() => {
-    let total = 0
-    for (const item of items) {
+  const foodSubtotals = useMemo(() => {
+    const result = {}
+    for (const item of receipt?.items ?? []) {
       const claims = itemState[item.id]?.claims ?? []
       for (const claim of claims) {
-        if (claim.participantId !== me?.id) continue
+        result[claim.participantId] ??= { sen: 0, items: {} }
+        let share
         if (!claim.isShared) {
-          // Whole units: allocate the authoritative line total across all
-          // units (largest-remainder style: first units absorb remainder).
           const shares = allocateEqual(item.lineTotalSen, item.quantity)
-          total += shares.slice(0, claim.portionQuantity).reduce((a, b) => a + b, 0)
+          share = shares.slice(0, claim.portionQuantity).reduce((a, b) => a + b, 0)
         } else {
-          // Shared portion: portion's cost by quantity ratio, split by weight.
-          const portion = portions.find((p) => p.id === claim.portionId)
-          if (!portion) continue
           const members = claims.filter((c) => c.portionId === claim.portionId)
           const totalWeight = members.reduce((s, m) => s + m.shareWeight, 0)
           const portionCost = Math.floor(
-            (item.lineTotalSen * portion.quantity) / item.quantity,
+            (item.lineTotalSen * claim.portionQuantity) / item.quantity,
           )
-          total += Math.floor((portionCost * claim.shareWeight) / totalWeight)
+          share = Math.floor((portionCost * claim.shareWeight) / totalWeight)
         }
+        result[claim.participantId].sen += share
+        result[claim.participantId].items[item.id] = share
       }
     }
-    return total
-  }, [items, itemState, portions, me?.id])
+    return result
+  }, [receipt, itemState])
+
+  const adjustmentBreakdown = useMemo(() => {
+    const totalFood = Object.values(foodSubtotals).reduce((s, f) => s + f.sen, 0)
+    const tax = receipt?.taxSen ?? 0
+    const service = receipt?.serviceChargeSen ?? 0
+    const discount = receipt?.discountSen ?? 0
+    const rounding = receipt?.roundingAdjustmentSen ?? 0
+    const adjustTotal = tax + service - discount + rounding
+    const result = {}
+    for (const pid of Object.keys(foodSubtotals)) {
+      const food = foodSubtotals[pid].sen
+      if (totalFood === 0) {
+        result[pid] = { tax: 0, service: 0, discount: 0, rounding: 0, total: 0, finalShare: 0 }
+      } else {
+        const rTax = Math.floor((tax * food) / totalFood)
+        const rService = Math.floor((service * food) / totalFood)
+        const rDiscount = Math.floor((discount * food) / totalFood)
+        const rTotal = rTax + rService - rDiscount
+        result[pid] = {
+          tax: rTax, service: rService, discount: rDiscount,
+          rounding: adjustTotal - rTotal, // remainder goes to rounding
+          total: 0, finalShare: 0,
+        }
+        result[pid].total = result[pid].tax + result[pid].service
+          - result[pid].discount + result[pid].rounding
+        result[pid].finalShare = food + result[pid].total
+      }
+    }
+    // Conservation: adjust to match receipt total
+    if (receipt?.totalSen !== undefined) {
+      let total = 0
+      const pids = Object.keys(result).sort()
+      for (const pid of pids) total += result[pid].finalShare
+      const diff = receipt.totalSen - total
+      if (diff !== 0 && pids.length > 0) {
+        const largest = pids.reduce((a, b) =>
+          result[a].finalShare >= result[b].finalShare ? a : b)
+        result[largest].finalShare += diff
+        result[largest].total += diff
+        result[largest].rounding += diff
+      }
+    }
+    return result
+  }, [foodSubtotals, receipt])
+
+  const allocationProgress = useMemo(() => {
+    const items = receipt?.items ?? []
+    let fullyAllocated = 0
+    let totalUnits = 0
+    let allocatedUnits = 0
+    for (const item of items) {
+      totalUnits += item.quantity
+      const claims = itemState[item.id]?.claims ?? []
+      const wholeClaimed = claims.filter((c) => !c.isShared)
+        .reduce((sum, c) => sum + c.portionQuantity, 0)
+      const sharedUnits = portions.filter(
+        (p) => p.receipt_item_id === item.id && p.is_shared,
+      ).reduce((sum, p) => sum + p.quantity, 0)
+      allocatedUnits += wholeClaimed + sharedUnits
+      if (wholeClaimed + sharedUnits >= item.quantity) fullyAllocated += 1
+    }
+    return {
+      fullyAllocated, totalItems: items.length, totalUnits, allocatedUnits,
+      isFullyAllocated: totalUnits > 0 && allocatedUnits >= totalUnits,
+      isPartiallyAllocated: allocatedUnits > 0 && allocatedUnits < totalUnits,
+    }
+  }, [receipt, itemState, portions])
+
+  const mySubtotalSen = foodSubtotals[me?.id ?? '']?.sen ?? 0
+  const myAdj = adjustmentBreakdown[me?.id ?? ''] ?? { tax: 0, service: 0, discount: 0, rounding: 0, total: 0, finalShare: 0 }
+  const items = receipt?.items ?? []
+  const claimedItemsCount = items.filter(
+    (item) => (itemState[item.id]?.claims ?? []).length > 0,
+  ).length
+  const allMembersConfirmed = participants
+    .filter((p) => p.role === 'MEMBER')
+    .every((p) => p.confirmed)
+  const canLock = isLeader && allocationProgress.isFullyAllocated && allMembersConfirmed && !isLocked
+  const lockBlockReason = allocationProgress.isPartiallyAllocated
+    ? 'Not all items are fully allocated yet — claims still open.'
+    : !allMembersConfirmed
+      ? 'Not all members have confirmed their shares yet.'
+      : null
 
   if (loading) {
     return <LoadingSpinner label="Loading the split…" />
@@ -195,48 +240,114 @@ function SplitPage() {
     )
   }
 
-  if (['LOCKED', 'SETTLING', 'COMPLETED'].includes(room?.status)) {
+  if (isLocked) {
     return (
-      <Card>
-        <h2 className="font-semibold">Split</h2>
-        <p className="mt-1 text-sm text-ink-secondary">
-          The bill is locked — item claims are closed.
+      <div className="flex flex-col gap-4">
+        <Card>
+          <div className="flex items-center justify-between">
+            <h2 className="font-semibold">Bill locked</h2>
+            <StatusBadge tone="success" label="Locked" />
+          </div>
+          <p className="mt-1 text-sm text-ink-secondary">
+            These amounts are final and cannot be changed.
+          </p>
+        </Card>
+        {participants.map((p) => {
+          const food = foodSubtotals[p.id]?.sen ?? 0
+          const adj = adjustmentBreakdown[p.id] ?? {}
+          const isMe = p.id === me?.id
+          return (
+            <Card key={p.id}>
+              <div className="flex items-center justify-between">
+                <h3 className="font-semibold">
+                  {p.nickname} {isMe && '(you)'}
+                </h3>
+                <StatusBadge tone={p.role === 'LEADER' ? 'info' : 'neutral'}
+                  label={p.role === 'LEADER' ? 'Leader' : 'Member'} />
+              </div>
+              <dl className="mt-2 space-y-1 text-sm">
+                <div className="flex justify-between"><dt className="text-ink-secondary">Food subtotal</dt><dd>{formatMYR(food)}</dd></div>
+                <div className="flex justify-between"><dt className="text-ink-secondary">Tax</dt><dd>{formatMYR(adj.tax ?? 0)}</dd></div>
+                <div className="flex justify-between"><dt className="text-ink-secondary">Service charge</dt><dd>{formatMYR(adj.service ?? 0)}</dd></div>
+                <div className="flex justify-between"><dt className="text-ink-secondary">Discount</dt><dd>-{formatMYR(adj.discount ?? 0)}</dd></div>
+                <div className="flex justify-between"><dt className="text-ink-secondary">Rounding</dt><dd>{formatMYR(adj.rounding ?? 0)}</dd></div>
+                <div className="flex justify-between border-t border-line pt-1 font-semibold">
+                  <dt>Final share</dt><dd>{formatMYR(p.final_share_sen ?? adj.finalShare ?? 0)}</dd>
+                </div>
+                {p.role !== 'LEADER' && (
+                  <div className="flex justify-between font-semibold text-primary">
+                    <dt>Payable to leader</dt><dd>{formatMYR(p.final_payable_sen ?? 0)}</dd>
+                  </div>
+                )}
+              </dl>
+            </Card>
+          )
+        })}
+        <Card>
+          <div className="flex items-center justify-between py-1">
+            <span className="font-semibold">Total restaurant bill</span>
+            <span className="font-bold">{formatMYR(receipt.totalSen)}</span>
+          </div>
+          <div className="flex items-center justify-between py-1">
+            <span className="text-sm text-ink-secondary">Leader receives</span>
+            <span className="font-medium">
+              {formatMYR(participants
+                .filter((p) => p.role !== 'LEADER')
+                .reduce((sum, p) => sum + (p.final_payable_sen ?? 0), 0))}
+            </span>
+          </div>
+        </Card>
+        <Button size="lg" onClick={() => {
+          alert('Payment settlement arrives in Phase 6 — this is a placeholder.')
+        }}>
+          Proceed to payment
+        </Button>
+        <p className="text-center text-xs text-ink-secondary">
+          Payment proof submission and leader verification are Phase 6 features.
         </p>
-      </Card>
+      </div>
     )
   }
-
-  const claimedItemsCount = items.filter(
-    (item) => (itemState[item.id]?.claims ?? []).length > 0,
-  ).length
 
   return (
     <div className="flex flex-col gap-4">
       <Card className="sticky top-2 z-10">
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="font-semibold">
-              {claimedItemsCount}/{items.length} items claimed
-            </h2>
+            <h2 className="font-semibold">My share</h2>
             <p className="text-xs text-ink-secondary">
-              {participants.length} participants · claims sync automatically
+              {claimedItemsCount}/{items.length} items claimed · {participants.length} participants
             </p>
           </div>
+          <div className="text-right">
+            <span className="text-lg font-bold text-primary">{formatMYR(myAdj.finalShare)}</span>
+            <p className="text-xs text-ink-secondary">estimated final share</p>
+          </div>
           <button type="button" onClick={load} aria-label="Refresh claims"
-            className="inline-flex size-11 items-center justify-center rounded-xl text-primary hover:bg-primary-soft">
-            <RefreshCw aria-hidden="true" className="size-5" />
+            className="inline-flex size-9 items-center justify-center rounded-xl text-primary hover:bg-primary-soft">
+            <RefreshCw aria-hidden="true" className="size-4" />
           </button>
         </div>
-        <div className="mt-3 flex items-center justify-between border-t border-line pt-3">
-          <span className="flex items-center gap-1.5 text-sm text-ink-secondary">
-            <Hand aria-hidden="true" className="size-4" /> My food subtotal
-          </span>
-          <span className="text-lg font-bold text-primary">{formatMYR(mySubtotalSen)}</span>
-        </div>
-        <p className="text-xs text-ink-secondary">
-          Estimate only — excludes receipt-level charges and discounts (final
-          amounts calculated when the bill is locked).
-        </p>
+        {mySubtotalSen > 0 && (
+          <details className="mt-2">
+            <summary className="cursor-pointer text-xs font-medium text-primary">
+              View breakdown
+            </summary>
+            <dl className="mt-1 space-y-0.5 text-sm">
+              <div className="flex justify-between"><dt className="text-ink-secondary">Food subtotal</dt><dd>{formatMYR(mySubtotalSen)}</dd></div>
+              <div className="flex justify-between"><dt className="text-ink-secondary">Allocated tax</dt><dd>{formatMYR(myAdj.tax)}</dd></div>
+              <div className="flex justify-between"><dt className="text-ink-secondary">Allocated service charge</dt><dd>{formatMYR(myAdj.service)}</dd></div>
+              <div className="flex justify-between"><dt className="text-ink-secondary">Allocated discount</dt><dd>-{formatMYR(myAdj.discount)}</dd></div>
+              <div className="flex justify-between"><dt className="text-ink-secondary">Rounding</dt><dd>{formatMYR(myAdj.rounding)}</dd></div>
+              <div className="flex justify-between border-t border-line pt-1 font-semibold">
+                <dt>Estimated final share</dt><dd>{formatMYR(myAdj.finalShare)}</dd>
+              </div>
+            </dl>
+            <p className="mt-1 text-xs text-ink-secondary">
+              Estimate — exact amounts calculated when the bill is locked.
+            </p>
+          </details>
+        )}
       </Card>
 
       {error && (
@@ -245,12 +356,44 @@ function SplitPage() {
         </Card>
       )}
 
+      <Card>
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-medium">
+            Allocation progress: {allocationProgress.allocatedUnits}/{allocationProgress.totalUnits} units
+          </h3>
+          <button type="button" onClick={load} aria-label="Refresh"
+            className="inline-flex size-9 items-center justify-center rounded-xl text-primary hover:bg-primary-soft">
+            <RefreshCw aria-hidden="true" className="size-4" />
+          </button>
+        </div>
+        {allocationProgress.isPartiallyAllocated && (
+          <p className="mt-1 text-xs text-warning">
+            Some items are not fully claimed yet — estimates may shift.
+          </p>
+        )}
+      </Card>
+
       {items.map((item) => {
-        const summary = itemClaimSummary(item.id, item)
-        const myClaim = summary.claims.find((c) => c.participantId === me?.id)
-        const isFullyClaimed = summary.remaining <= 0
-        const sharers = summary.sharersByPortion.filter((s) => s.memberCount > 0)
+        const claims = itemState[item.id]?.claims ?? []
+        const myClaim = claims.find((c) => c.participantId === me?.id)
+        const wholeClaimed = claims.filter((c) => !c.isShared)
+          .reduce((sum, c) => sum + c.portionQuantity, 0)
+        const sharedPortions = portions.filter(
+          (p) => p.receipt_item_id === item.id && p.is_shared,
+        )
+        const sharedUnits = sharedPortions.reduce((sum, p) => sum + p.quantity, 0)
+        const isFullyClaimed = wholeClaimed + sharedUnits >= item.quantity
+        const sharers = sharedPortions.map((portion) => {
+          const members = claims.filter((c) => c.portionId === portion.id)
+          return {
+            portionId: portion.id,
+            memberCount: members.length,
+            myClaim: members.some((c) => c.participantId === me?.id),
+          }
+        }).filter((s) => s.memberCount > 0)
         const joinable = sharers.filter((s) => !s.myClaim)
+        const myItemShare = foodSubtotals[me?.id ?? '']?.items?.[item.id]
+
         return (
           <Card key={item.id}>
             <div className="flex items-start justify-between">
@@ -259,6 +402,11 @@ function SplitPage() {
                 <p className="text-sm text-ink-secondary">
                   ×{item.quantity} · {formatMYR(item.lineTotalSen)}
                 </p>
+                {myItemShare !== undefined && (
+                  <p className="text-xs font-medium text-primary">
+                    My share: {formatMYR(myItemShare)}
+                  </p>
+                )}
               </div>
               <div className="flex flex-col items-end gap-1">
                 {sharers.length > 0 && (
@@ -270,10 +418,10 @@ function SplitPage() {
               </div>
             </div>
 
-            {summary.claims.length > 0 && (
+            {claims.length > 0 && (
               <p className="mt-2 flex items-center gap-1.5 text-xs text-ink-secondary">
                 <Users aria-hidden="true" className="size-3.5" />
-                {summary.claims.map((c) => {
+                {claims.map((c) => {
                   const p = participants.find((x) => x.id === c.participantId)
                   return p?.nickname ?? 'Someone'
                 }).join(', ')}
@@ -281,34 +429,34 @@ function SplitPage() {
             )}
 
             {myClaim && (
-              <Button variant="ghost" className="mt-2" disabled={pending}
+              <Button variant="ghost" className="mt-2" disabled={pending || isLocked}
                 onClick={() => runMutation(() => releaseShare(room.id, myClaim.portionId))}>
                 <X aria-hidden="true" className="size-4" /> Remove my claim
               </Button>
             )}
 
-            {!myClaim && !isFullyClaimed && summary.remaining > 0 && (
+            {!myClaim && !isFullyClaimed && wholeClaimed + sharedUnits < item.quantity && (
               <div className="mt-3 flex flex-wrap gap-2">
-                <Button disabled={pending}
+                <Button disabled={pending || isLocked}
                   onClick={() => runMutation(() => claimItem(room.id, item.id, 1))}>
                   <CheckCircle2 aria-hidden="true" className="size-4" />
-                  Claim {summary.remaining === 1 ? 'it' : 'one'}
+                  Claim {item.quantity - wholeClaimed - sharedUnits === 1 ? 'it' : 'one'}
                 </Button>
-                {summary.remaining > 1 && (
-                  <Button variant="secondary" disabled={pending}
-                    onClick={() => runMutation(() => claimItem(room.id, item.id, summary.remaining))}>
-                    Claim all {summary.remaining}
+                {item.quantity - wholeClaimed - sharedUnits > 1 && (
+                  <Button variant="secondary" disabled={pending || isLocked}
+                    onClick={() => runMutation(() => claimItem(room.id, item.id, item.quantity - wholeClaimed - sharedUnits))}>
+                    Claim all {item.quantity - wholeClaimed - sharedUnits}
                   </Button>
                 )}
-                <Button variant="ghost" disabled={pending}
-                  onClick={() => runMutation(() => shareItem(room.id, item.id, summary.remaining))}>
+                <Button variant="ghost" disabled={pending || isLocked}
+                  onClick={() => runMutation(() => shareItem(room.id, item.id, item.quantity - wholeClaimed - sharedUnits))}>
                   <Share2 aria-hidden="true" className="size-4" /> Share with others
                 </Button>
               </div>
             )}
 
             {joinable.map((s) => (
-              <Button key={s.portionId} variant="secondary" className="mt-2" disabled={pending}
+              <Button key={s.portionId} variant="secondary" className="mt-2" disabled={pending || isLocked}
                 onClick={() => runMutation(() => joinShare(room.id, s.portionId, 1))}>
                 <Hand aria-hidden="true" className="size-4" />
                 Join shared portion ({s.memberCount} {s.memberCount === 1 ? 'person' : 'people'})
@@ -317,7 +465,7 @@ function SplitPage() {
 
             {myClaim?.isShared && (
               <p className="mt-1 text-xs text-ink-secondary">
-                You're sharing this item — the cost is split equally between sharers.
+                Sharing this item — cost split equally between sharers.
               </p>
             )}
             {isFullyClaimed && !myClaim && (
@@ -326,6 +474,118 @@ function SplitPage() {
           </Card>
         )
       })}
+
+      {/* Confirmation section */}
+      <Card>
+        <h3 className="font-semibold">Confirmation</h3>
+        <div className="mt-2 space-y-1">
+          {participants.map((p) => (
+            <div key={p.id} className="flex items-center justify-between py-1">
+              <span className="text-sm font-medium">
+                {p.nickname} {p.id === me?.id && '(you)'}
+              </span>
+              <StatusBadge
+                tone={p.role === 'LEADER' ? 'info' : p.confirmed ? 'success' : 'neutral'}
+                label={p.role === 'LEADER' ? 'Leader (auto)' : p.confirmed ? 'Confirmed' : 'Pending'}
+              />
+            </div>
+          ))}
+        </div>
+        {!isLocked && allocationProgress.isFullyAllocated && (
+          <Button className="mt-3" size="lg" disabled={pending || me?.confirmed}
+            onClick={async () => {
+              setPending(true)
+              try {
+                const rev = room.financial_revision
+                await confirmAllocations(room.id, rev)
+                setMyConfirmed(true)
+                await load()
+              } catch (err) {
+                setError(err.message)
+              } finally {
+                setPending(false)
+              }
+            }}>
+            <CheckCircle2 aria-hidden="true" className="size-4" />
+            {me?.confirmed ? 'Confirmed ✓' : 'Confirm my share'}
+          </Button>
+        )}
+        {!allocationProgress.isFullyAllocated && (
+          <p className="mt-2 text-xs text-warning">
+            Confirm your share once all items are fully allocated.
+          </p>
+        )}
+        {me?.confirmed && (
+          <p className="mt-1 text-xs text-success">
+            Confirmed — any allocation change will require re-confirmation.
+          </p>
+        )}
+      </Card>
+
+      {/* Leader lock section */}
+      {isLeader && (
+        <Card>
+          <h3 className="font-semibold">Bill locking (leader only)</h3>
+          <div className="mt-2 space-y-1">
+            <div className="flex justify-between">
+              <span className="text-sm text-ink-secondary">All items fully allocated</span>
+              <StatusBadge tone={allocationProgress.isFullyAllocated ? 'success' : 'warning'}
+                label={allocationProgress.isFullyAllocated ? 'Yes' : 'No'} />
+            </div>
+            <div className="flex justify-between">
+              <span className="text-sm text-ink-secondary">All members confirmed</span>
+              <StatusBadge tone={allMembersConfirmed ? 'success' : 'warning'}
+                label={allMembersConfirmed ? 'Yes' : 'No'} />
+            </div>
+          </div>
+          {lockBlockReason && (
+            <p className="mt-2 text-xs text-warning">{lockBlockReason}</p>
+          )}
+          <Button className="mt-3" size="lg" disabled={!canLock || pending}
+            onClick={() => setLockDialogOpen(true)}>
+            <LockOpen aria-hidden="true" className="size-4" />
+            Lock bill
+          </Button>
+          {!canLock && (
+            <p className="mt-2 text-xs text-ink-secondary">
+              Lock becomes available when all items are fully allocated and all
+              members have confirmed their shares.
+            </p>
+          )}
+        </Card>
+      )}
+
+      {/* Lock confirmation dialog */}
+      {isLeader && (
+        <Modal isOpen={lockDialogOpen} onClose={() => setLockDialogOpen(false)}
+          title="Lock bill?">
+          <p className="text-sm text-ink-secondary">
+            Locking makes all allocations and amounts final. Claims cannot be
+            changed afterward. This cannot be undone.
+          </p>
+          <div className="mt-3 flex gap-2 justify-end">
+            <Button variant="secondary" onClick={() => setLockDialogOpen(false)}>Cancel</Button>
+            <Button onClick={async () => {
+              setLockDialogOpen(false)
+              setPending(true)
+              try {
+                const { supabase } = await import('../lib/supabase')
+                const { error: lockError } = await supabase.rpc('lock_bill', {
+                  p_room_id: room.id,
+                })
+                if (lockError) throw lockError
+                await load()
+              } catch (err) {
+                setError(err.message)
+              } finally {
+                setPending(false)
+              }
+            }}>
+              <Lock aria-hidden="true" className="size-4" /> Lock bill
+            </Button>
+          </div>
+        </Modal>
+      )}
 
       {isMock && (
         <p className="text-center text-xs text-ink-secondary">
