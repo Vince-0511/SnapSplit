@@ -1455,3 +1455,71 @@ Sandbox fixtures created during 8C cross-checks: rooms "8C Crosscheck",
 "Health" (synthetic, throwaway) — sandbox otherwise untouched.
 
 **Gates: 225 tests / 25 files, all PASS; lint clean; build succeeds.**
+
+
+## 31. Phase 8D — production deployment (deployed + owner-verified)
+
+Production website: `https://snap-split-my.vercel.app`
+Production Supabase: `https://idezeyakohljkardjyzwx.supabase.co` (owner-verified
+from the dashboard; the Vercel environment was corrected and the application
+redeployed).
+
+**Executed checks (Phase 8D.3):** landing page 200; JS/CSS assets 200; nested
+route direct navigation 200; `/join?code=...` 200; deployed bundle embeds only
+the production Supabase URL (2 occurrences, no sandbox URL, no mock fallback);
+`ALLOWED_ORIGINS=https://snap-split-my.vercel.app` stored on production.
+
+**Owner-side browser verification (authoritative):** all seven production
+browser smoke tests PASSED, including a live AI receipt scan against the
+production Edge Function — the deployed application communicates with
+production Supabase end-to-end.
+
+**Unresolved diagnostic observation (not treated as a confirmed outage):**
+during 8D.3, the production hostname intermittently returned NXDOMAIN from
+public resolvers while the management API reported ACTIVE_HEALTHY. With the
+owner's successful deployment and live verification, DNS stability is recorded
+as an open observation for Supabase support follow-up rather than a blocker.
+Any future intermittent connection errors on the production site should be
+checked against this observation first.
+
+**Synthetic fixture inventory** retained on production for authorized cleanup
+(see §30); sandbox unchanged.
+
+
+## 32. Phase 8E — production end-to-end acceptance (ACCEPTED, 33/33)
+
+**Owner-executed production acceptance** against
+`https://snap-split-my.vercel.app` using the §8E checklist (normal Chrome +
+Incognito + third browser), complete receipt-to-settlement workflow:
+
+| Category | Result |
+|---|---|
+| Landing and entry | 3/3 |
+| Room joining | 3/3 |
+| Receipt and live AI scanning | 5/5 |
+| Claiming and confirmation | 4/4 |
+| Financial calculation and locking | 3/3 |
+| Payment and verification | 7/7 |
+| Completion and summary | 3/3 |
+| Privacy and negative testing | 3/3 |
+| Responsive and network testing | 2/2 |
+| **Total** | **33/33 passed, 0 failed, 0 blocked** |
+
+Confirmed by the owner: invite links use the deployed origin; live AI
+extraction on the production Edge Function; shared-portion allocations;
+confirmation invalidation; locked hero amounts with exact sen conservation;
+QR display/copy/save; proof preview modal incl. replacement viewing;
+rejection-reason focus stability; verify/reject flows; automatic COMPLETED;
+"All settled!" summary; refresh persistence; outsider privacy denials;
+five-tab navigation at narrow widths. **No intermittent network errors were
+observed during the acceptance run.**
+
+**Payment testing used synthetic QR codes and synthetic payment proof images
+— no actual financial transfers were performed.** Money moves only through
+the participants' own bank/e-wallet; SnapSplit never processes funds.
+
+The DNS observation from §31 remains **unconfirmed** (no network errors seen
+during the full acceptance run); retained as an open diagnostic observation
+for Supabase support follow-up if production connection errors ever appear.
+
+**Production deployment is accepted. Phase 8 is complete.**

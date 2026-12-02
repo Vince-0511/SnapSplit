@@ -84,10 +84,30 @@ deadline; revisit after submission.
   cleanup (see docs/TESTING.md §30).
 - ~~8C: production Edge Function + secrets + CORS~~ DONE — scan-receipt live,
   fresh Gemini key working, CORS allowlist shipped (ALLOWED_ORIGINS secret).
-- 8D (next): Vercel deployment — SPA rewrite (vercel.json), env vars
-  (VITE_SUPABASE_URL / VITE_SUPABASE_PUBLISHABLE_KEY / VITE_USE_MOCK_DATA=false),
-  then `supabase secrets set ALLOWED_ORIGINS="https://<vercel-domain>"`.
-- 8E: public URL acceptance pass.
+- ~~8D: Vercel deployment~~ DONE — https://snap-split-my.vercel.app live;
+  ALLOWED_ORIGINS configured; owner browser smoke 7/7 incl. live AI scan.
+- ~~8E: production end-to-end acceptance~~ DONE — owner acceptance 33/33
+  (docs/TESTING.md §32). **Phase 8 complete; MVP deployed and accepted.**
+  Payment testing used synthetic QR codes and proofs, not actual financial
+  transfers.
 - Owner before public launch: review Gemini data-handling/pricing terms
   (free-tier terms not assumed suitable for private receipts); retain synthetic
   fixtures until cleanup authorized.
+
+## Product enhancement requests (recorded, not started)
+- **Manual receipt entry auto-calculation**: calculate line total from
+  quantity × unit price; subtotal from line totals; expected grand total from
+  subtotal + tax + service charge − discount + rounding. Allow explicit manual
+  overrides of every calculated value; preserve AI-extracted values and all
+  existing financial reconciliation safeguards (0-sen tolerance, unknown-vs-
+  zero distinction, confirmation invalidation).
+- Production data cleanup: synthetic fixtures retained on production
+  (inventory in docs/TESTING.md §30) pending separately authorized deletion.
+- ~~8D: Vercel deployment~~ DONE — site live at
+  https://snap-split-my.vercel.app; owner browser smoke tests 7/7 including
+  live AI scan (docs/TESTING.md §31). ALLOWED_ORIGINS configured.
+- DNS stability on the production project: unresolved diagnostic observation
+  (intermittent NXDOMAIN seen during 8D.3 despite ACTIVE_HEALTHY status);
+  escalate to Supabase support if intermittent connection errors appear in
+  production.
+- 8E: production end-to-end acceptance testing (owner checklist prepared).

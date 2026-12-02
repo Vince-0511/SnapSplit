@@ -1,16 +1,64 @@
-# React + Vite
+# SnapSplit
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+**Snap it. Split it. Settle it.**
 
-Currently, two official plugins are available:
+SnapSplit is an AI-powered collaborative bill-splitting app for university
+students who dine together. One person snaps the receipt, AI reads the items,
+everyone claims what they ate, and the group settles up via the payer's
+DuitNow QR — with payment-proof verification built in.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+**Live (production):** https://snap-split-my.vercel.app
 
-## React Compiler
+SnapSplit never processes, holds or transfers money — payment happens
+externally through the participants' own banking or e-wallet apps; the app
+tracks and verifies.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Current status (hackathon MVP — accepted)
 
-## Expanding the Oxlint configuration
+All core functionality is deployed and owner-accepted:
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+- Anonymous authentication, room creation and invite links.
+- AI receipt scanning (Gemini via Supabase Edge Function) with editing,
+  reconciliation and publication; manual entry fallback.
+- Individual, quantity and shared item allocations with live sync.
+- Per-participant confirmation, authoritative bill locking with exact
+  integer-sen financial allocation (per-component adjustment distribution).
+- DuitNow QR upload, member payment view, payment-proof submission with
+  private signed-URL access.
+- Leader verification (verify/reject with reason), automatic room completion.
+- Settlement summary and privacy controls (private buckets, payer/leader-only
+  proof access, short-lived signed URLs).
+
+Acceptance record: Phase 7C UI acceptance 29/29, Phase 8E production
+acceptance 33/33 (see `docs/TESTING.md`).
+
+## Stack
+
+React 19 + Vite + Tailwind CSS v4 + React Router v7 · Supabase (Postgres,
+anonymous auth, storage, RPCs, Edge Functions) · Google Gemini (receipt
+extraction) · deployed on Vercel.
+
+## Repository layout
+
+- `src/` — application (pages, components, services, contexts, utils)
+- `supabase/migrations/` — database migrations 00001–00015 (applied to
+  production)
+- `supabase/functions/scan-receipt/` — receipt-scanning Edge Function
+- `docs/` — architecture, data contract, testing results, backlog
+- `tests/` — 225 automated tests (25 files, all passing)
+
+## Development
+
+```bash
+npm ci
+npm run dev        # local dev server (mock or live via .env.local)
+npm run test       # 225 tests
+npm run lint
+npm run build      # production build → dist/
+```
+
+Environment variables for live mode: `VITE_SUPABASE_URL`,
+`VITE_SUPABASE_PUBLISHABLE_KEY`, `VITE_USE_MOCK_DATA=false`. See
+`docs/DEVELOPMENT.md` (including Vercel deployment setup) and
+`.env.example`. Never place service-role keys or AI provider keys in
+frontend configuration — the Gemini key lives in Supabase Secrets only.
