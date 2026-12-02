@@ -95,11 +95,13 @@ deadline; revisit after submission.
   fixtures until cleanup authorized.
 
 ## Product enhancement requests
-- ~~Manual receipt entry auto-calculation~~ **IMPLEMENTED and accepted**
-  (owner acceptance 14/14; docs/TESTING.md §33; deployed to production).
-- ~~Missing unit price auto-derivation~~ **IMPLEMENTED and accepted**
-  (owner acceptance 8/8; docs/TESTING.md §34; real-world 16-item receipt
-  published with RM 0.00 discrepancy; deployed to production).
+- ~~Manual receipt entry auto-calculation~~ **COMPLETE** — implemented,
+  accepted (14/14 local), production regression passed (10/10);
+  docs/TESTING.md §33.
+- ~~Missing unit price auto-derivation~~ **COMPLETE** — implemented,
+  accepted (8/8 after two root-caused fix rounds), real-world 16-item
+  receipt published with RM 0.00 discrepancy, production regression
+  8/8 (docs/TESTING.md §34–35). **Phase 9 feature freeze at `8d5ca91`.**
 - Production data cleanup: synthetic fixtures retained on production
   (inventory in docs/TESTING.md §30) pending separately authorized deletion.
 - ~~8D: Vercel deployment~~ DONE — site live at
@@ -110,3 +112,10 @@ deadline; revisit after submission.
   escalate to Supabase support if intermittent connection errors appear in
   production.
 - 8E: production end-to-end acceptance testing (owner checklist prepared).
+
+## Phase 9B — beta testing (December 3–5, 2026)
+- ~~9B.1: beta testing preparation~~ **COMPLETE** — plan, team
+  responsibilities and results template prepared
+  (docs/BETA_TESTING.md, docs/TEAM_TASKS.md, docs/BETA_RESULTS.md).
+- **9B.2 (next): Privacy and Data-Handling Review** — owner review of
+  Gemini/provider terms before unrestricted real-receipt scanning.

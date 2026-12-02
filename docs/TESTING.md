@@ -1632,3 +1632,15 @@ jsdom-integration tests: real hook + editor, rendered input values, all four
 owner examples in one receipt, typing/blur, override replacement, quantity-
 change consistency, placeholder/row independence). Suite total: **257 tests /
 28 files, all PASS; lint clean; build succeeds.**
+
+
+## 35. Phase 9A.5 production regression (owner-executed, 8/8 PASS)
+
+Confirmed against `https://snap-split-my.vercel.app` after the `8d5ca91`
+deployment: site loads normally; qty 2 × line RM 6.00 derives RM 3.00;
+qty 2 × line RM 17.00 derives RM 8.50; multiple items derive independently;
+non-divisible totals show guidance without silent rounding; manual overrides
+and 9A auto-calculation features work; AI scanning derives missing unit
+prices while preserving existing values; publication → claiming → locking
+preserves exact receipt totals. **Zero failed or blocked checks.** The
+project enters feature freeze from this baseline (`8d5ca91`).
