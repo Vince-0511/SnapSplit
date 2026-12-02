@@ -1,11 +1,12 @@
 import { useState } from 'react'
-import { Plus, Trash2, CheckCircle2, ShieldCheck, ImageIcon } from 'lucide-react'
+import { Plus, Trash2, CheckCircle2, ShieldCheck, ImageIcon, Calculator } from 'lucide-react'
 import Button from '../common/Button'
 import Card from '../common/Card'
 import Input from '../common/Input'
 import StatusBadge from '../common/StatusBadge'
 import { formatMYR } from '../../utils/currency'
 import { parseRMInput, senToRMInput, parseQuantityInput } from '../../utils/moneyInput'
+import { autoExpectedTotal } from '../../utils/receiptEditor'
 
 /**
  * ReceiptEditor — editable receipt draft (Phase 4C).
@@ -16,7 +17,8 @@ import { parseRMInput, senToRMInput, parseQuantityInput } from '../../utils/mone
 
 /** RM text input bound to a nullable integer-sen value.
  *  `signed` allows negative amounts (rounding adjustment only). */
-function AmountInput({ label, value, onChange, error, hint, signed = false }) {
+function AmountInput({ label, value, onChange, error, hint, signed = false,
+  auto = false, onRestoreAuto }) {
   const [text, setText] = useState(senToRMInput(value, { allowNegative: signed }))
   const [localError, setLocalError] = useState(null)
   // Re-sync when the underlying value is replaced (e.g. scan load).
@@ -45,6 +47,15 @@ function AmountInput({ label, value, onChange, error, hint, signed = false }) {
     <div>
       <div className="flex items-center justify-between gap-2">
         <label className="text-sm font-medium text-ink">{label}</label>
+        {auto ? (
+          <span className="rounded-full bg-primary-soft px-2 py-0.5 text-[10px] font-semibold text-primary-dark">auto</span>
+        ) : onRestoreAuto && !signed ? (
+          <button type="button" onClick={onRestoreAuto}
+            className="min-h-8 rounded-full border border-primary/40 px-2.5 text-xs font-semibold text-primary hover:bg-primary-soft"
+            aria-label={`Return ${label} to automatic calculation`}>
+            use auto
+          </button>
+        ) : null}
         {value === 0 ? (
           <StatusBadge tone="success" label="is 0" />
         ) : value === null ? (
@@ -61,6 +72,11 @@ function AmountInput({ label, value, onChange, error, hint, signed = false }) {
         inputMode={signed ? 'text' : 'decimal'}
         value={text}
         onChange={(e) => commit(e.target.value)}
+        onFocus={(e) => {
+          // Auto-filled value: selecting everything on focus means the first
+          // typed character REPLACES it instead of appending to it.
+          if (auto) e.target.select()
+        }}
         placeholder={signed ? 'e.g. -0.01 or 0.02' : 'e.g. 12.50 — leave empty if unknown'}
         aria-label={label}
         aria-invalid={localError || error ? true : undefined}
@@ -76,13 +92,28 @@ function AmountInput({ label, value, onChange, error, hint, signed = false }) {
   )
 }
 
-/** One editable receipt item row. */
+/** One editable receipt item row.
+ *  `lineTotalAuto` items recalculate their line total from quantity × unit
+ *  price; editing the line field creates an explicit override (chip lets the
+ *  user return to automatic). AI-drafted items (flag unset) are never
+ *  auto-calculated. */
 function ItemRow({ item, errors, onChange, onRemove, canRemove }) {
+  const isAuto = item.lineTotalAuto === true
+  const isOverride = item.lineTotalAuto === false &&
+    (item.quantity !== null || item.unitPriceSen !== null)
   const [qtyText, setQtyText] = useState(
     item.quantity === null ? '' : String(item.quantity),
   )
   const [unitText, setUnitText] = useState(senToRMInput(item.unitPriceSen))
   const [lineText, setLineText] = useState(senToRMInput(item.lineTotalSen))
+  // In auto mode the line input always mirrors the calculated value (including
+  // qty/unit-driven recalculation and restore-to-auto). In override mode the
+  // text is the user's own and is never rewritten.
+  const isAutoItem = item.lineTotalAuto === true
+  const displayedLine = senToRMInput(item.lineTotalSen)
+  if (isAutoItem && lineText !== displayedLine) {
+    setLineText(displayedLine)
+  }
 
   function commitQuantity(next) {
     setQtyText(next)
@@ -106,10 +137,14 @@ function ItemRow({ item, errors, onChange, onRemove, canRemove }) {
     setLineText(next)
     const parsed = parseRMInput(next)
     if (!parsed.ok) {
-      onChange({ lineTotalSen: null }) // R03
+      // Invalid text = unresolved AND breaks auto mode (an override with an
+      // error the user must fix).
+      onChange({ lineTotalSen: null, lineTotalAuto: false })
       return
     }
-    onChange({ lineTotalSen: parsed.sen })
+    // Any manual line edit is an explicit override — even a value matching
+    // the auto calculation (the user chose to take control).
+    onChange({ lineTotalSen: parsed.sen, lineTotalAuto: false })
   }
 
   return (
@@ -150,9 +185,22 @@ function ItemRow({ item, errors, onChange, onRemove, canRemove }) {
           {errors?.unitPriceSen && <p role="alert" className="text-xs text-error">{errors.unitPriceSen}</p>}
         </div>
         <div>
-          <label className="text-xs font-medium text-ink-secondary" htmlFor={`line-${item.id}`}>Line (RM)</label>
+          <div className="flex items-center justify-between gap-1">
+            <label className="text-xs font-medium text-ink-secondary" htmlFor={`line-${item.id}`}>Line (RM)</label>
+            {isAuto ? (
+              <span className="rounded-full bg-primary-soft px-2 py-0.5 text-[10px] font-semibold text-primary-dark">auto</span>
+            ) : isOverride ? (
+              <button type="button"
+                onClick={() => onChange({ lineTotalAuto: true })}
+                className="min-h-6 rounded-full border border-primary/40 px-2 text-[10px] font-semibold text-primary hover:bg-primary-soft"
+                aria-label="Return line total to automatic calculation">
+                use auto
+              </button>
+            ) : null}
+          </div>
           <input id={`line-${item.id}`} type="text" inputMode="decimal" value={lineText}
             onChange={(e) => commitLine(e.target.value)} placeholder="18.00"
+            onFocus={(e) => { if (isAutoItem) e.target.select() }}
             aria-label={`Line total for ${item.name || 'item'}`}
             className={`mt-0.5 w-full rounded-xl border px-3 py-2 text-base min-h-11 ${errors?.lineTotalSen ? 'border-error' : 'border-line'}`} />
           {errors?.lineTotalSen && <p role="alert" className="text-xs text-error">{errors.lineTotalSen}</p>}
@@ -172,7 +220,8 @@ const STATUS_META = {
 
 export default function ReceiptEditor({
   draft, validation, confirmed, previewUrl,
-  onMerchant, onAmount, onAddItem, onRemoveItem, onItem, onConfirm, onPublish,
+  onMerchant, onAmount, onRestoreSubtotalAuto, onAddItem, onRemoveItem,
+  onItem, onConfirm, onPublish,
   publishing = false,
 }) {
   // The confirmation lives in the draft store (reset on any edit); the
@@ -244,7 +293,10 @@ export default function ReceiptEditor({
         </p>
         <div className="mt-3 flex flex-col gap-3">
           <AmountInput label="Subtotal (RM)" value={draft.subtotalSen}
-            onChange={(sen) => onAmount('subtotalSen', sen)} error={validation.warnings.find(w => w.startsWith('Item lines'))} />
+            onChange={(sen) => onAmount('subtotalSen', sen)}
+            error={validation.warnings.find(w => w.startsWith('Item lines'))}
+            auto={draft.subtotalAuto === true}
+            onRestoreAuto={onRestoreSubtotalAuto} />
           <AmountInput label="Tax (RM)" value={draft.taxSen}
             onChange={(sen) => onAmount('taxSen', sen)} />
           <AmountInput label="Service charge (RM)" value={draft.serviceChargeSen}
@@ -257,6 +309,38 @@ export default function ReceiptEditor({
             hint="Positive or negative — e.g. −0.01 when the receipt rounds down, 0.02 when it rounds up." />
           <AmountInput label="Printed total (RM)" value={draft.totalSen}
             onChange={(sen) => onAmount('totalSen', sen)} />
+          {(() => {
+            const expected = autoExpectedTotal(draft)
+            if (expected === null) {
+              return (
+                <p className="mt-1 text-xs text-ink-secondary">
+                  Expected total appears once every component above is filled in.
+                </p>
+              )
+            }
+            const matches = draft.totalSen === expected
+            return (
+              <div className="mt-1 rounded-xl bg-primary-soft/50 p-3">
+                <p className="text-sm">
+                  <span className="text-ink-secondary">Expected total: </span>
+                  <span className="font-semibold text-primary-dark">{formatMYR(expected)}</span>
+                  {draft.totalSen !== null && !matches && (
+                    <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-warning">
+                      differs from printed
+                    </span>
+                  )}
+                </p>
+                {!matches && (
+                  <Button size="sm" variant="secondary" className="mt-2"
+                    onClick={() => onAmount('totalSen', expected)}
+                    aria-label="Use the calculated expected total as the printed total">
+                    <Calculator aria-hidden="true" className="size-4" />
+                    Use calculated total
+                  </Button>
+                )}
+              </div>
+            )
+          })()}
         </div>
       </Card>
 

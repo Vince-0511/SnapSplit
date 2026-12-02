@@ -13,9 +13,16 @@ export function newItemId() {
   return `item-${itemSeq}-${Math.random().toString(36).slice(2, 8)}`
 }
 
-/** Empty editable item (all values unknown). */
+/** Empty editable item (all values unknown).
+ *  `lineTotalAuto: true` (manual-entry items) → line total auto-calculates
+ *  from quantity × unit price whenever both are valid; a manual line-total
+ *  edit flips the flag to an explicit override. AI-drafted items never set
+ *  this flag, so AI-extracted line totals are never overwritten automatically. */
 export function createEmptyItem(name = '') {
-  return { id: newItemId(), name, quantity: null, unitPriceSen: null, lineTotalSen: null }
+  return {
+    id: newItemId(), name, quantity: null, unitPriceSen: null,
+    lineTotalSen: null, lineTotalAuto: true,
+  }
 }
 
 /** Empty manual-entry draft (Phase 4B manual-entry handoff). */
@@ -24,6 +31,10 @@ export function createEmptyDraft() {
     merchantName: '',
     currency: 'MYR',
     items: [createEmptyItem()],
+    // Manual-entry drafts auto-calculate the subtotal from item line totals;
+    // a manual subtotal edit flips this to an explicit override. AI drafts
+    // never set it, preserving AI-extracted subtotals.
+    subtotalAuto: true,
     subtotalSen: null,
     taxSen: null,
     serviceChargeSen: null,
@@ -41,6 +52,54 @@ export function toEditableDraft(extractionDraft) {
     merchantName: extractionDraft.merchantName ?? '',
     items: extractionDraft.items.map((item) => ({ ...item, id: newItemId() })),
   }
+}
+
+/**
+ * Compute an item's automatic line total from quantity × unit price.
+ * Integer-sen arithmetic (both inputs are already integer sen / count).
+ * Returns null when either input is missing or invalid — incomplete or
+ * invalid inputs are UNKNOWN, never zero.
+ */
+export function autoLineTotal(item) {
+  const { quantity, unitPriceSen } = item
+  if (quantity === null || unitPriceSen === null) return null
+  if (!Number.isInteger(quantity) || quantity < 1) return null
+  if (!Number.isInteger(unitPriceSen) || unitPriceSen < 0) return null
+  return quantity * unitPriceSen
+}
+
+/**
+ * Sum of all VALID item line totals. Returns null unless every meaningful
+ * item contributes a valid line total — an incomplete item set never yields
+ * a (possibly wrong) complete subtotal. Items that are entirely empty
+ * (no name/qty/price/line) are ignored rather than blocking the sum.
+ */
+export function autoSubtotal(items) {
+  if (!Array.isArray(items) || items.length === 0) return null
+  let sum = 0
+  for (const item of items) {
+    const hasContent = Boolean(item.name?.trim()) ||
+      item.quantity !== null || item.unitPriceSen !== null ||
+      item.lineTotalSen !== null
+    if (!hasContent) continue
+    if (item.lineTotalSen === null || item.lineTotalSen < 0) return null
+    sum += item.lineTotalSen
+  }
+  return sum
+}
+
+/**
+ * Expected grand total: subtotal + tax + service charge − discount +
+ * rounding adjustment. Returns null unless ALL components are known —
+ * unknown components are never silently treated as zero.
+ */
+export function autoExpectedTotal(draft) {
+  const { subtotalSen, taxSen, serviceChargeSen, discountSen, roundingAdjustmentSen } = draft
+  if (subtotalSen === null || taxSen === null || serviceChargeSen === null ||
+      discountSen === null || roundingAdjustmentSen === null) return null
+  if ([subtotalSen, taxSen, serviceChargeSen, discountSen, roundingAdjustmentSen]
+      .some((v) => !Number.isInteger(v))) return null
+  return subtotalSen + taxSen + serviceChargeSen - discountSen + roundingAdjustmentSen
 }
 
 /**

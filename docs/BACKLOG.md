@@ -94,13 +94,10 @@ deadline; revisit after submission.
   (free-tier terms not assumed suitable for private receipts); retain synthetic
   fixtures until cleanup authorized.
 
-## Product enhancement requests (recorded, not started)
-- **Manual receipt entry auto-calculation**: calculate line total from
-  quantity × unit price; subtotal from line totals; expected grand total from
-  subtotal + tax + service charge − discount + rounding. Allow explicit manual
-  overrides of every calculated value; preserve AI-extracted values and all
-  existing financial reconciliation safeguards (0-sen tolerance, unknown-vs-
-  zero distinction, confirmation invalidation).
+## Product enhancement requests
+- ~~Manual receipt entry auto-calculation~~ **IMPLEMENTED and accepted locally**
+  (owner acceptance 14/14; docs/TESTING.md §33; 240/240 tests). Production
+  rollout happens automatically with the next Vercel deploy of the repo.
 - Production data cleanup: synthetic fixtures retained on production
   (inventory in docs/TESTING.md §30) pending separately authorized deletion.
 - ~~8D: Vercel deployment~~ DONE — site live at

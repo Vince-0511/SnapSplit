@@ -11,7 +11,10 @@
  */
 
 import { useCallback, useRef, useState } from 'react'
-import { toEditableDraft, createEmptyDraft, createEmptyItem, validateDraft } from '../utils/receiptEditor'
+import {
+  toEditableDraft, createEmptyDraft, createEmptyItem, validateDraft,
+  autoLineTotal, autoSubtotal,
+} from '../utils/receiptEditor'
 
 export function useReceiptDraft(roomId) {
   const [draft, setDraft] = useState(null)
@@ -66,22 +69,82 @@ export function useReceiptDraft(roomId) {
     [updateDraft],
   )
 
+  /**
+   * Phase 9A: financial-field update with auto-calculation awareness.
+   *  - Manual edit of `subtotalSen` switches the draft to an explicit
+   *    subtotal override (subtotalAuto = false) — AI drafts are unaffected.
+   *  - The printed total is never auto-filled here (explicit
+   *    "Use calculated total" action only).
+   */
+  const updateFinancialField = useCallback(
+    (key, sen) => updateDraft((d) => {
+      if (key === 'subtotalSen' && d.subtotalAuto) {
+        return { ...d, [key]: sen, subtotalAuto: false }
+      }
+      return { ...d, [key]: sen }
+    }),
+    [updateDraft],
+  )
+
+  /** Restore automatic subtotal calculation (clears the override). */
+  const restoreSubtotalAuto = useCallback(
+    () => updateDraft((d) => {
+      const sum = autoSubtotal(d.items)
+      return { ...d, subtotalAuto: true, subtotalSen: sum }
+    }),
+    [updateDraft],
+  )
+
   const addItem = useCallback(
     () => updateDraft((d) => ({ ...d, items: [...d.items, createEmptyItem()] })),
     [updateDraft],
   )
 
   const removeItem = useCallback(
-    (id) => updateDraft((d) => ({ ...d, items: d.items.filter((i) => i.id !== id) })),
+    (id) => updateDraft((d) => {
+      const items = d.items.filter((i) => i.id !== id)
+      const subtotalSen = d.subtotalAuto ? autoSubtotal(items) : d.subtotalSen
+      return { ...d, items, subtotalSen }
+    }),
     [updateDraft],
   )
 
+  /**
+   * Phase 9A: item update with auto-calculation. Patches carry an optional
+   * `lineTotalAuto` intent:
+   *  - qty/unit change on an auto item → line total recalculates (null when
+   *    either input is incomplete/invalid — never zero).
+   *  - manual line edit → { lineTotalAuto: false } = explicit override.
+   *  - "auto" restore → { lineTotalAuto: true } = recalculate now.
+   *  - Items without the flag (AI drafts) keep their extracted line totals.
+   */
   const updateItem = useCallback(
     (id, patch) =>
-      updateDraft((d) => ({
-        ...d,
-        items: d.items.map((i) => (i.id === id ? { ...i, ...patch } : i)),
-      })),
+      updateDraft((d) => {
+        const items = d.items.map((i) => {
+          if (i.id !== id) return i
+          const next = { ...i, ...patch }
+          // Determine auto mode AFTER applying the patch:
+          // explicit intent wins; otherwise inherit the item's flag.
+          const isAuto = 'lineTotalAuto' in patch
+            ? patch.lineTotalAuto === true
+            : next.lineTotalAuto === true
+          if (!isAuto) return next
+          const qtyOrUnitChanged = 'quantity' in patch || 'unitPriceSen' in patch
+          if (qtyOrUnitChanged) {
+            // Recalculate from quantity × unit price (null when incomplete).
+            return { ...next, lineTotalSen: autoLineTotal(next) }
+          }
+          if ('lineTotalAuto' in patch) {
+            // Restore-to-auto: recalculate immediately.
+            return { ...next, lineTotalSen: autoLineTotal(next) }
+          }
+          return next
+        })
+        // Auto subtotal follows line totals when in auto mode.
+        const subtotalSen = d.subtotalAuto ? autoSubtotal(items) : d.subtotalSen
+        return { ...d, items, subtotalSen }
+      }),
     [updateDraft],
   )
 
@@ -98,7 +161,8 @@ export function useReceiptDraft(roomId) {
   return {
     draft, validation, confirmed,
     loadFromScan, startScan, startManualEntry,
-    updateMerchant, updateAmount, addItem, removeItem, updateItem,
+    updateMerchant, updateAmount, updateFinancialField, restoreSubtotalAuto,
+    addItem, removeItem, updateItem,
     confirm, clearDraft,
   }
 }

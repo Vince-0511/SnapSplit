@@ -1523,3 +1523,38 @@ during the full acceptance run); retained as an open diagnostic observation
 for Supabase support follow-up if production connection errors ever appear.
 
 **Production deployment is accepted. Phase 8 is complete.**
+
+
+## 33. Phase 9A — manual receipt entry auto-calculation (ACCEPTED, 14/14)
+
+**Owner-executed acceptance** against the live dev build: **14/14 passed,
+0 failed, 0 blocked.** Confirmed: automatic line total from quantity × unit
+price with live updates; "auto" badges on calculated fields; explicit manual
+override of line totals and subtotal with "use auto" one-tap restoration;
+automatic subtotal following item add/edit/remove; expected grand total
+(subtotal + tax + service − discount + signed rounding) shown once all
+components are known; "Use calculated total" populates the printed total only
+explicitly; "differs from printed" warning on mismatch; AI-extracted values
+preserved until explicitly edited; reconciliation checks unchanged; controls
+usable at 320px.
+
+**Implementation:** pure helpers in `receiptEditor.js` (`autoLineTotal`,
+`autoSubtotal`, `autoExpectedTotal` — integer-sen only, unknown ≠ zero);
+`lineTotalAuto`/`subtotalAuto` flags (manual drafts only — AI drafts never
+set them); hook wiring (`updateFinancialField`, `restoreSubtotalAuto`,
+auto-recalculating `updateItem`/`removeItem`); editor UI chips and expected-
+total panel with select-all-on-focus for auto fields.
+
+**Defects found and fixed during 9A:**
+1. Auto-filled text was appended to by typed input ("4.0046.00") — fixed with
+   select-all-on-focus for auto fields + auto-mirroring of the line input in
+   auto mode (override mode text is never rewritten).
+2. `removeItem` left a stale auto subtotal — now recalculates like
+   add/edit.
+
+**Automated coverage:** `tests/autoCalculation.test.jsx` (15 tests) — qty ×
+unit calculation and updates, override/restore semantics, add/remove/edit
+subtotal flow, unknown-vs-zero handling, signed rounding, AI-value
+preservation, explicit printed-total population, reconciliation mismatch
+detection, confirmation invalidation. Suite total: **240 tests / 26 files,
+all PASS; lint clean; build succeeds.**
