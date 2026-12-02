@@ -36,3 +36,19 @@ deadline; revisit after submission.
 - "Proceed to payment" button on the locked summary does not navigate to the
   Payment page (currently shows a Phase 6 alert placeholder). Fix the
   navigation to the existing `/room/:code/payment` route.
+
+## Phase 5B correction follow-ups
+- `lock_bill` return payload still carries a legacy `adjustTotalSen` field
+  (null under the per-component model). Persisted amounts and the UI are
+  unaffected — left unchanged per owner instruction (2026-12-01); drop or
+  repopulate in a future cleanup. See docs/phase5b-lock-bill-fix.md.
+- ~~Phase 6A: QR upload 403 (frontend bypassed update_room_qr RPC)~~
+  **RESOLVED** — PaymentPage now calls the leader-only update_room_qr RPC
+  (00012); live sandbox verification passed all authorization checks.
+- ~~Phase 5B: lock_bill lump-sum adjustment distribution~~ **RESOLVED** —
+  per-component independent allocation shipped as forward migration 00013
+  (committed 00011 preserved); owner-exact regression 4835 = 2732 + 2103
+  locked in by tests/adjustmentAllocation.test.js.
+- Full clean database migration replay (00001→00013) on a fresh instance —
+  deferred until Docker is available in the environment; structural
+  equivalence (applied source ≡ migration body) verified instead.

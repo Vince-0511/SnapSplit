@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   CheckCircle2, Hand, Lock, LockOpen, RefreshCw, Share2, Users, X,
 } from 'lucide-react'
@@ -32,6 +33,7 @@ function allocateEqual(totalSen, count) {
 
 function SplitPage() {
   const { room, participants, me, isLeader, isMock } = useRoom()
+  const navigate = useNavigate()
   const [receipt, setReceipt] = useState(null)
   const [allocations, setAllocations] = useState([])
   const [portions, setPortions] = useState([])
@@ -143,44 +145,61 @@ function SplitPage() {
 
   const adjustmentBreakdown = useMemo(() => {
     const totalFood = Object.values(foodSubtotals).reduce((s, f) => s + f.sen, 0)
-    const tax = receipt?.taxSen ?? 0
-    const service = receipt?.serviceChargeSen ?? 0
-    const discount = receipt?.discountSen ?? 0
-    const rounding = receipt?.roundingAdjustmentSen ?? 0
-    const adjustTotal = tax + service - discount + rounding
     const result = {}
     for (const pid of Object.keys(foodSubtotals)) {
-      const food = foodSubtotals[pid].sen
-      if (totalFood === 0) {
-        result[pid] = { tax: 0, service: 0, discount: 0, rounding: 0, total: 0, finalShare: 0 }
-      } else {
-        const rTax = Math.floor((tax * food) / totalFood)
-        const rService = Math.floor((service * food) / totalFood)
-        const rDiscount = Math.floor((discount * food) / totalFood)
-        const rTotal = rTax + rService - rDiscount
-        result[pid] = {
-          tax: rTax, service: rService, discount: rDiscount,
-          rounding: adjustTotal - rTotal, // remainder goes to rounding
-          total: 0, finalShare: 0,
-        }
-        result[pid].total = result[pid].tax + result[pid].service
-          - result[pid].discount + result[pid].rounding
-        result[pid].finalShare = food + result[pid].total
-      }
+      result[pid] = { tax: 0, service: 0, discount: 0, rounding: 0, total: 0, finalShare: 0 }
     }
-    // Conservation: adjust to match receipt total
-    if (receipt?.totalSen !== undefined) {
-      let total = 0
-      const pids = Object.keys(result).sort()
-      for (const pid of pids) total += result[pid].finalShare
-      const diff = receipt.totalSen - total
-      if (diff !== 0 && pids.length > 0) {
-        const largest = pids.reduce((a, b) =>
-          result[a].finalShare >= result[b].finalShare ? a : b)
-        result[largest].finalShare += diff
-        result[largest].total += diff
-        result[largest].rounding += diff
+    if (!receipt || totalFood === 0) return result
+
+    // Allocate one adjustment component proportionally to food subtotal using
+    // floor + largest-remainder (participant-ID ascending tie-break) — this
+    // must match the lock_bill server algorithm exactly.
+    const allocate = (amount) => {
+      const pids = Object.keys(foodSubtotals).sort()
+      const shares = {}
+      let allocated = 0
+      const fracs = []
+      for (const pid of pids) {
+        const food = foodSubtotals[pid].sen
+        const exact = (amount * food) / totalFood
+        const base = Math.floor(exact)
+        shares[pid] = base
+        fracs.push({ pid, frac: exact - base })
+        allocated += base
       }
+      let leftover = amount - allocated
+      fracs.sort((a, b) => b.frac - a.frac || (a.pid < b.pid ? -1 : a.pid > b.pid ? 1 : 0))
+      for (const { pid } of fracs) {
+        if (leftover <= 0) break
+        shares[pid] += 1
+        leftover -= 1
+      }
+      for (const pid of pids) {
+        if (leftover <= 0) break
+        shares[pid] += 1
+        leftover -= 1
+      }
+      return shares
+    }
+
+    // Each component is allocated independently; discount is stored positive
+    // and subtracted later, matching the server.
+    const taxShares = allocate(receipt.taxSen ?? 0)
+    const serviceShares = allocate(receipt.serviceChargeSen ?? 0)
+    const discountShares = allocate(receipt.discountSen ?? 0)
+    const roundingShares = allocate(receipt.roundingAdjustmentSen ?? 0)
+    for (const pid of Object.keys(result)) {
+      result[pid] = {
+        tax: taxShares[pid] ?? 0,
+        service: serviceShares[pid] ?? 0,
+        discount: discountShares[pid] ?? 0,
+        rounding: roundingShares[pid] ?? 0,
+        total: 0,
+        finalShare: 0,
+      }
+      result[pid].total = result[pid].tax + result[pid].service
+        - result[pid].discount + result[pid].rounding
+      result[pid].finalShare = foodSubtotals[pid].sen + result[pid].total
     }
     return result
   }, [foodSubtotals, receipt])
@@ -298,7 +317,7 @@ function SplitPage() {
           </div>
         </Card>
         <Button size="lg" onClick={() => {
-          alert('Payment settlement arrives in Phase 6 — this is a placeholder.')
+          navigate(`/room/${room.code}/payment`)
         }}>
           Proceed to payment
         </Button>
@@ -498,7 +517,6 @@ function SplitPage() {
               try {
                 const rev = room.financial_revision
                 await confirmAllocations(room.id, rev)
-                setMyConfirmed(true)
                 await load()
               } catch (err) {
                 setError(err.message)

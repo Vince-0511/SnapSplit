@@ -944,3 +944,92 @@ exact integer division with largest-remainder distribution (participant-id
 tie-break) for line totals, then proportional receipt-level adjustments.
 Scenario B verified: Alice 3476 + Bob 3911 = 7387 sen (RM73.87) — exact
 conservation, no lost or duplicated sen.
+
+
+## 23. Phase 5B correction — per-component financial allocation (accepted)
+
+### Owner-reported bug
+
+Owner browser testing of the locked bill exposed incorrect component-level
+amounts: `lock_bill` distributed receipt-level adjustments as one lump sum
+with the remainder forced into the rounding component, instead of allocating
+each component (tax, service charge, discount, rounding) independently.
+
+### Three bugs found and fixed (forward migration 00013)
+
+1. **Lump-sum adjustment distribution** — tax, service charge, discount and
+   rounding are now each allocated independently via floor + largest-remainder
+   with participant-ID ascending tie-break. Committed `00011_lock_bill.sql` is
+   preserved unmodified in history; the corrected function ships as
+   `00013_lock_bill_per_component.sql`.
+2. **Stale table aliases** (`po.` / `a.` referenced outside their join scope)
+   — every lock attempt failed with SQLSTATE 42P01 before this fix.
+3. **`jsonb_set` silently dropping all adjustments** — two-element paths do
+   not create intermediate objects on an empty jsonb base, so locks completed
+   with food-only totals. Fixed with flat composite keys (`pid || ':tax'`).
+
+### Regression scenario (owner-exact, verified live on the sandbox)
+
+Room RZE3VY: receipt total **4835 sen**, leader food 2600, member food 2000.
+
+| Participant | Final share |
+|---|---|
+| Leader | **2732 sen** (Food 2600 + Tax 156 + SC 260 − Discount 283 − Rounding 1) |
+| Member | **2103 sen** (Food 2000 + Tax 120 + SC 200 − Discount 217 + Rounding 0) |
+
+Sum 2732 + 2103 = 4835 = receipt total. Client preview (`SplitPage`
+`adjustmentBreakdown`) uses the identical algorithm. Regression suite:
+`tests/adjustmentAllocation.test.js` (4 tests).
+
+The `snaptrap_json_sen` helper (jsonb sen parser used by `publish_receipt`),
+previously applied to the sandbox by direct SQL, is also recorded in
+migration history by 00013.
+
+**Note:** a full clean database migration replay remains deferred — Docker is
+unavailable in this environment, so `supabase db reset` could not be executed.
+Reproduction was verified structurally (applied function source ≡ 00013 body)
+plus a successful idempotent apply to the sandbox.
+
+## 24. Phase 6A — QR payments (owner acceptance 17/17 PASS)
+
+### Owner browser acceptance
+
+**17/17 PASS** (Chrome + Incognito, independent sessions): financial
+calculation, bill locking, payment navigation, payment amounts, QR upload,
+QR replacement, member synchronization, copy amount, save QR, persistence,
+role-based UI, responsive layout. Phase 6A officially accepted.
+
+### QR upload HTTP 403 — root cause and fix
+
+**Root cause:** the PaymentPage QR upload handler bypassed the RPC-only
+architecture with a direct write — `supabase.from('rooms').update({
+payment_qr_path })` — while `rooms` intentionally has no client UPDATE
+grants, producing the captured 42501/403 ("permission denied for table
+rooms").
+
+**Fix:** replaced the direct update with the existing leader-only
+`update_room_qr` RPC (migration 00012) using its actual parameter names
+(`p_room_id`, `p_qr_path`). No database change was required; migration 00014
+was NOT needed.
+
+### Live sandbox verification (executed, synthetic 1×1 PNGs, fresh LOCKED room)
+
+| Check | Result |
+|---|---|
+| Leader storage upload | HTTP 200 |
+| `update_room_qr` RPC | HTTP 204 |
+| `payment_qr_path` persists in rooms | PASS |
+| Leader signed-URL retrieval | HTTP 200 |
+| Member signed-URL retrieval | HTTP 200 |
+| Outsider retrieval | 404 (RLS denies) |
+| QR replacement (second upload + RPC) | path updated |
+| Member calls RPC | rejected — leader-only exception |
+| Outsider calls RPC | rejected — leader-only exception |
+| Direct rooms UPDATE (member and leader) | 42501 — RPC-only architecture intact |
+
+`update_room_qr` confirmed SECURITY DEFINER, empty `search_path`, EXECUTE
+granted to `authenticated` and revoked from `public`/`anon`. The QR bucket
+stays private; no service-role credentials are exposed to the frontend.
+
+**Test totals: 192 automated tests (20 files), all PASS; owner acceptance
+Phase 6A 17/17 PASS.**

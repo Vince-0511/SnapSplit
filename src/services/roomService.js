@@ -171,7 +171,7 @@ export async function getParticipants(roomId) {
   try {
     const { data, error } = await supabase
       .from('participants')
-      .select('id, room_id, nickname, role, confirmed, joined_at')
+      .select('id, room_id, nickname, role, confirmed, final_share_sen, final_payable_sen, joined_at')
       .eq('room_id', roomId)
       .order('joined_at')
     if (error) throw error
@@ -197,7 +197,7 @@ export async function getMyParticipant(roomId) {
     if (!user) return null
     const { data, error } = await supabase
       .from('participants')
-      .select('id, room_id, nickname, role, confirmed')
+      .select('id, room_id, nickname, role, confirmed, final_share_sen, final_payable_sen')
       .eq('room_id', roomId)
       .eq('auth_user_id', user.id)
       .maybeSingle()
