@@ -52,8 +52,18 @@ export function useReceiptDraft(roomId) {
         (editable.unresolvedAdjustments ?? []).some(
           (a) => a && a.resolved === false &&
             (a.candidateItemIds ?? []).includes(item.name))
-      let next = { ...item, lineTotalAuto: !candidateOfUnresolved }
-      if (!candidateOfUnresolved) {
+      // A qty × unit vs line mismatch on a loaded item indicates a folded
+      // discount (or an extraction discrepancy) — the line total is
+      // authoritative, so the item starts in override mode.
+      const hasDiscountRelationship =
+        item.quantity !== null && item.unitPriceSen !== null &&
+        item.lineTotalSen !== null &&
+        item.quantity * item.unitPriceSen !== item.lineTotalSen
+      let next = {
+        ...item,
+        lineTotalAuto: !candidateOfUnresolved && !hasDiscountRelationship,
+      }
+      if (!candidateOfUnresolved && !hasDiscountRelationship) {
         const derived = deriveUnitPrice(next)
         if (derived !== null) {
           next = { ...next, unitPriceSen: derived, unitPriceDerived: true }
@@ -272,7 +282,10 @@ export function useReceiptDraft(roomId) {
                 next = { ...next, unitPriceSen: null, unitPriceDerived: false }
               }
             }
-          } else if (patch.unitPriceSen !== null) {
+          } else if (patch.unitPriceSen !== null && patch.unitPriceDerived !== true) {
+            // An explicitly typed unit clears the derived marker. The
+            // editor's Calculate action passes unitPriceDerived: true (its
+            // value was computed, not typed) — that must survive.
             next = { ...next, unitPriceDerived: false }
           }
 
@@ -283,8 +296,12 @@ export function useReceiptDraft(roomId) {
             return { ...next, lineTotalSen: autoLineTotal(next) }
           }
           if ('lineTotalAuto' in patch) {
-            // Restore-to-auto: recalculate immediately.
-            return { ...next, lineTotalSen: autoLineTotal(next) }
+            // Restore-to-auto: recalculate immediately. The folded item-level
+            // discount is consumed — qty × original unit replaces the net
+            // total — but only via the editor's explicit confirmation flow;
+            // removing the flag here keeps the reconciliation warning honest
+            // (no stale discount metadata alongside a gross line total).
+            return { ...next, lineTotalSen: autoLineTotal(next), itemLevelDiscountSen: undefined, originalUnitPriceSen: undefined }
           }
           return next
         })
@@ -352,6 +369,27 @@ export function useReceiptDraft(roomId) {
     [updateDraft],
   )
 
+  /**
+   * Phase 9C (UX-002): calculate a missing unit price from line ÷ quantity.
+   * Only when quantity is a valid positive integer, line total is a valid
+   * non-negative integer, and the division is exact in integer sen. Never
+   * overwrites an existing unit price.
+   */
+  const calculateUnitPrice = useCallback(
+    (itemId) => updateDraft((d) => {
+      const items = d.items.map((i) => {
+        if (i.id !== itemId) return i
+        if (i.unitPriceSen !== null) return i // never overwrite
+        if (!Number.isInteger(i.quantity) || i.quantity < 1) return i
+        if (i.lineTotalSen === null || !Number.isInteger(i.lineTotalSen) || i.lineTotalSen < 0) return i
+        if (i.lineTotalSen % i.quantity !== 0) return i // non-divisible
+        return { ...i, unitPriceSen: i.lineTotalSen / i.quantity, unitPriceDerived: true }
+      })
+      return { ...d, items }
+    }),
+    [updateDraft],
+  )
+
   const confirm = useCallback(() => setConfirmed(true), [])
 
   const clearDraft = useCallback(() => {
@@ -367,7 +405,7 @@ export function useReceiptDraft(roomId) {
     loadFromScan, startScan, startManualEntry,
     updateMerchant, updateAmount, updateFinancialField, restoreSubtotalAuto,
     setRateCharge, restoreRateChargeAuto, setManualCharge,
-    resolveAdjustment,
+    calculateUnitPrice, resolveAdjustment,
     addItem, removeItem, updateItem,
     confirm, clearDraft,
   }

@@ -1956,3 +1956,73 @@ promotion capture may be incomplete; leader review and manual correction
 remain necessary; unresolved-adjustment publication gating is frontend
 enforcement; controlled beta privacy restrictions (synthetic/redacted
 receipts for AI scanning) are unchanged.
+
+## 42. Phase 9C (UX-002) — unified calculation controls
+
+**Scope:** frontend only — no database, RPC, Edge Function, AI prompt,
+allocation, locking or payment changes. Files: `src/hooks/useReceiptDraft.js`,
+`src/components/receipt/ReceiptEditor.jsx`, `src/utils/receiptEditor.js`,
+plus test maintenance. Owner local acceptance: **21/21 PASS** (December 2026).
+Production acceptance remains pending.
+
+### Behavior delivered
+
+- **Unified controls:** AI-scanned and manually entered receipts share the
+  same receipt editor, calculation modes and override/restore actions.
+- **Line-total modes:** automatic (qty × unit, integer sen) and manual
+  override, per item, for both sources. Reconciling AI line totals load in
+  automatic mode; discounted or mismatched line totals (qty × unit ≠ line)
+  load in override mode — the extracted net total is authoritative and is
+  never silently recalculated. Switching a discounted line to automatic
+  requires explicit confirmation ("Recalculate anyway" / "Keep discount");
+  a folded item's discount metadata is consumed only via that explicit
+  action, keeping the reconciliation warning honest.
+- **Unit price derivation:** explicit "Calculate unit price" action — exact
+  integer-sen division only, never overwrites an existing price, hidden for
+  non-divisible totals (guidance shown instead), derived values labelled
+  "derived" and never misrepresented as original printed prices.
+- **Subtotal and printed total:** AI drafts preserve the extracted subtotal
+  as the reconciliation reference (independent of line-total modes); the
+  printed total is never silently overwritten (use-calculated-total remains
+  an explicit action).
+- **Rates:** extracted tax/service amounts display their inferred effective
+  percentages labelled approximate ("not a confirmed restaurant rate");
+  switching to percentage-based calculation requires an explicit
+  confirmation banner (the requested rate is captured and applied exactly
+  on confirmation). Once activated, slider/preset movement recalculates
+  normally. Unknown amounts remain unknown (no zero defaults).
+- **Safeguards preserved:** integer-sen arithmetic, confirmation
+  invalidation on every edit, reconciliation warnings, unresolved-adjustment
+  publication gating (`UNRESOLVED_ADJUSTMENTS` precedence), promotion
+  resolution workflow, no automatic publication.
+
+### Implementation bugs caught and corrected during testing
+
+1. **Stale rate on confirm:** the "Replace extracted amount" confirmation
+   applied the stale rate prop (0%) instead of the leader's requested rate —
+   the requested basis points are now captured in the confirmation state and
+   applied exactly on confirm.
+2. **Undefined-variable crash:** the rate-confirmation banner referenced an
+   undefined `amountText`, crashing on render — replaced with formatting of
+   the current amount.
+3. **Derived-flag misrepresentation:** the Calculate-unit-price action's
+   `unitPriceDerived` marker was cleared by the update logic, misrepresenting
+   a derived price as a typed (original) one — the flag now survives.
+
+### Intentional behavior change (baseline-test maintenance)
+
+Two baseline tests previously expected AI items with qty × unit vs line
+mismatches to auto-recalculate on a quantity change. Under UX-002 such
+lines are authoritative (override mode) and preserved — the safer direction
+the phase requires. Their expectations were updated accordingly; no
+production safeguard was weakened.
+
+### Automated coverage
+
+`tests/unifiedControls.test.jsx` (10 tests, rendered editor): AI extracted
+values preserved on load; opt-in auto line calculation; discount overwrite
+confirmation (cancel and confirm paths); exact unit-price derivation;
+non-divisible rejection; original prices never overwritten; approximate
+inferred rates; explicit rate activation with confirmation; unknown-value
+preservation; manual-entry defaults. Suite total: **345 tests / 35 files,
+all PASS; lint clean; build succeeds.**

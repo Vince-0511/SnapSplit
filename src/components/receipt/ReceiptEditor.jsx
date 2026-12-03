@@ -24,10 +24,24 @@ import { autoExpectedTotal } from '../../utils/receiptEditor'
  */
 function RateChargeControl({
   label, kind, subtotalSen, amount, rateMode, rateBp, effectiveBp,
-  onRate, onAmount, onRestoreAuto, error, maxPercent, presets,
+  onRate, onAmount, onRestoreAuto, error, maxPercent, presets, aiExtracted = false,
 }) {
   const isAuto = rateMode === 'auto'
   const [amountError, setAmountError] = useState(null)
+  // Phase 9C (UX-002): for AI-extracted charges, the first attempt to switch
+  // to rate-based calculation requires explicit confirmation (never silent).
+  // The requested rate is held in this state (null = no pending request) so
+  // the confirm button applies exactly what the leader asked for — not the
+  // stale rateBp prop.
+  const [confirmRateSwitch, setConfirmRateSwitch] = useState(null)
+  function requestRate(bp) {
+    if (aiExtracted && !isAuto && confirmRateSwitch === null) {
+      setConfirmRateSwitch(bp)
+      return
+    }
+    setConfirmRateSwitch(null)
+    onRate(bp)
+  }
   // Local text state (mirrors AmountInput): the DOM input holds the user's
   // text; the underlying sen value changes externally (rate auto-calc) and
   // re-syncs only when the user isn't mid-typing.
@@ -59,10 +73,33 @@ function RateChargeControl({
         max={sliderMaxBp}
         step={50}
         value={Math.min(sliderBp, sliderMaxBp)}
-        onChange={(e) => onRate(Number(e.target.value))}
+        onChange={(e) => requestRate(Number(e.target.value))}
         aria-label={`${label} rate percentage`}
         className="mt-2 w-full accent-primary"
       />
+      {confirmRateSwitch !== null && (
+        <div role="alert" className="mt-2 rounded-xl bg-amber-50 p-3 text-xs">
+          <p>
+            This {label.toLowerCase()} amount (RM{senToRMInput(amount) || '—'}) was
+            extracted from the receipt. Switching to the{' '}
+            <span className="font-semibold">{(confirmRateSwitch / 100).toFixed(2)}%</span> rate
+            would replace it with a calculated amount.
+          </p>
+          <div className="mt-1.5 flex gap-1.5">
+            <button type="button"
+              className="min-h-8 rounded-full bg-amber-100 px-2.5 font-semibold text-warning"
+              onClick={() => { const bp = confirmRateSwitch; setConfirmRateSwitch(null); onRate(bp) }}
+              aria-label={`Confirm replacing the extracted ${label} amount with the calculated amount`}>
+              Replace extracted amount
+            </button>
+            <button type="button"
+              className="min-h-8 rounded-full border border-line px-2.5 font-semibold text-ink-secondary"
+              onClick={() => setConfirmRateSwitch(null)}>
+              Keep extracted amount
+            </button>
+          </div>
+        </div>
+      )}
       <div className="mt-1 flex items-center gap-2">
         <label className="text-xs font-medium text-ink-secondary" htmlFor={`${kind}-percent-input`}>
           Exact %
@@ -86,7 +123,7 @@ function RateChargeControl({
       <div className="mt-1 flex gap-1.5" role="group" aria-label={`${label} rate presets`}>
         {presets.map((p) => (
           <button key={p} type="button"
-            onClick={() => onRate(p * 100)}
+            onClick={() => requestRate(p * 100)}
             className={`min-h-8 rounded-full px-2.5 text-xs font-semibold
               ${sliderBp === p * 100
                 ? 'bg-primary text-white'
@@ -266,6 +303,19 @@ function ItemRow({ item, errors, onChange, onRemove, canRemove }) {
   const isAuto = item.lineTotalAuto === true
   const isOverride = item.lineTotalAuto === false &&
     (item.quantity !== null || item.unitPriceSen !== null)
+  // Phase 9C (UX-002): switching an item-level-discounted line to auto
+  // calculation would overwrite the net total with qty × original unit —
+  // requires explicit confirmation (never silent).
+  const [confirmAutoOverride, setConfirmAutoOverride] = useState(false)
+  const hasDiscount = item.itemLevelDiscountSen !== undefined &&
+    item.itemLevelDiscountSen !== null
+  function requestRestoreAuto() {
+    if (hasDiscount) {
+      setConfirmAutoOverride(true)
+    } else {
+      onChange({ lineTotalAuto: true })
+    }
+  }
   const [qtyText, setQtyText] = useState(
     item.quantity === null ? '' : String(item.quantity),
   )
@@ -383,6 +433,33 @@ function ItemRow({ item, errors, onChange, onRemove, canRemove }) {
           ) : errors?.unitPriceSen && (
             <p role="alert" className="text-xs text-error">{errors.unitPriceSen}</p>
           )}
+          {(() => {
+            // Phase 9C (UX-002): explicit Calculate unit price action — exact
+            // integer-sen division only; never overwrites an existing price;
+            // derived net prices are labelled as derived, not original.
+            if (item.unitPriceSen !== null && item.unitPriceDerived !== true) return null
+            if (!Number.isInteger(item.quantity) || item.quantity < 1) return null
+            if (item.lineTotalSen === null || item.lineTotalSen < 0) return null
+            if (item.lineTotalSen % item.quantity !== 0) return null
+            const derived = item.lineTotalSen / item.quantity
+            return (
+              <div className="mt-1 flex items-center justify-between gap-1">
+                {item.unitPriceDerived === true && (
+                  <span className="text-[11px] text-ink-secondary">
+                    derived {formatMYR(derived)}
+                  </span>
+                )}
+                {item.unitPriceSen === null && (
+                  <button type="button"
+                    onClick={() => onChange({ unitPriceSen: derived, unitPriceDerived: true })}
+                    className="min-h-8 rounded-full border border-primary/40 bg-primary-soft/50 px-2.5 text-xs font-semibold text-primary-dark hover:bg-primary-soft"
+                    aria-label={`Calculate unit price for ${item.name || 'item'} from line total ÷ quantity`}>
+                    Calculate unit price
+                  </button>
+                )}
+              </div>
+            )
+          })()}
         </div>
         <div>
           <div className="flex items-center justify-between gap-1">
@@ -391,13 +468,40 @@ function ItemRow({ item, errors, onChange, onRemove, canRemove }) {
               <span className="rounded-full bg-primary-soft px-2 py-0.5 text-[10px] font-semibold text-primary-dark">auto</span>
             ) : isOverride ? (
               <button type="button"
-                onClick={() => onChange({ lineTotalAuto: true })}
+                onClick={requestRestoreAuto}
                 className="min-h-6 rounded-full border border-primary/40 px-2 text-[10px] font-semibold text-primary hover:bg-primary-soft"
                 aria-label="Return line total to automatic calculation">
                 use auto
               </button>
             ) : null}
           </div>
+          {confirmAutoOverride && (
+            <div role="alert" className="mt-1 rounded-lg bg-amber-50 p-2 text-[11px]">
+              <p>
+                This line has an item-level discount (net{' '}
+                {formatMYR(item.lineTotalSen)}). Switching to auto recalculates
+                it as quantity × original unit price ({' '}
+                {formatMYR(item.originalUnitPriceSen ?? (item.quantity ?? 0) * (item.unitPriceSen ?? 0))}), removing the
+                discount.
+              </p>
+              <div className="mt-1 flex gap-1.5">
+                <button type="button"
+                  className="min-h-7 rounded-full bg-amber-100 px-2 text-[11px] font-semibold text-warning"
+                  onClick={() => {
+                    setConfirmAutoOverride(false)
+                    onChange({ lineTotalAuto: true })
+                  }}
+                  aria-label="Confirm removing the item-level discount and recalculating">
+                  Recalculate anyway
+                </button>
+                <button type="button"
+                  className="min-h-7 rounded-full border border-line px-2 text-[11px] font-semibold text-ink-secondary"
+                  onClick={() => setConfirmAutoOverride(false)}>
+                  Keep discount
+                </button>
+              </div>
+            </div>
+          )}
           <input id={`line-${item.id}`} type="text" inputMode="decimal" value={lineText}
             onChange={(e) => commitLine(e.target.value)} placeholder="18.00"
             onFocus={(e) => { if (isAutoItem) e.target.select() }}
@@ -411,7 +515,7 @@ function ItemRow({ item, errors, onChange, onRemove, canRemove }) {
         // only; the discounted line total remains authoritative and no
         // additional deduction occurs. Labelled as a line-price adjustment
         // unless the name confirms a promotion (then "item-level discount").
-        const { quantity, unitPriceSen, name } = item
+        const { quantity, unitPriceSen } = item
         if (quantity === null || unitPriceSen === null || item.lineTotalSen === null) return null
         const original = quantity * unitPriceSen
         if (!Number.isSafeInteger(original) || original === item.lineTotalSen) return null
@@ -532,6 +636,7 @@ export default function ReceiptEditor({
             rateMode={draft.taxRateMode ?? 'manual'}
             rateBp={draft.taxRateBp ?? 0}
             effectiveBp={effectiveBp(draft.subtotalSen, draft.taxSen)}
+            aiExtracted={draft.taxRateMode === undefined && draft.taxSen !== null}
             onRate={(bp) => onRate('tax', bp)}
             onAmount={(sen) => onAmount('taxSen', sen)}
             onRestoreAuto={() => onRestoreRateAuto('tax')}
@@ -546,6 +651,7 @@ export default function ReceiptEditor({
             rateMode={draft.serviceRateMode ?? 'manual'}
             rateBp={draft.serviceRateBp ?? 0}
             effectiveBp={effectiveBp(draft.subtotalSen, draft.serviceChargeSen)}
+            aiExtracted={draft.serviceRateMode === undefined && draft.serviceChargeSen !== null}
             onRate={(bp) => onRate('service', bp)}
             onAmount={(sen) => onAmount('serviceChargeSen', sen)}
             onRestoreAuto={() => onRestoreRateAuto('service')}

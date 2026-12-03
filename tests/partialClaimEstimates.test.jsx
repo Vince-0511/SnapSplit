@@ -262,7 +262,7 @@ describe('Phase 9B.3 BUG-001: partial-claim estimates use the full receipt subto
     }
     // All priced food claimed (1000) + zero-priced item with 2 unclaimed units.
     const food = { p1: { sen: 600 }, p2: { sen: 400 } }
-    const claimedTotal = Object.values(food).reduce((s, f) => s + f.sen, 0)
+    const _claimedTotal = Object.values(food).reduce((s, f) => s + f.sen, 0)
     const unitsClaimed = 4, unitsTotal = 6 // zero-priced item unclaimed
     const fullyAllocated = unitsTotal > 0 && unitsClaimed >= unitsTotal // false
     const r = estimateBreakdownWithFlag(receipt, food, fullyAllocated)

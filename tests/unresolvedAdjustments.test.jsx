@@ -38,7 +38,7 @@ function loadWithAdjustment(magnitude = 1050) {
 
 describe('BUG-004.1: leave unresolved', () => {
   it("'unresolved' retains resolved: false and keeps blocking publication", () => {
-    const { result, itemId } = loadWithAdjustment()
+    const { result } = loadWithAdjustment()
     act(() => result.current.resolveAdjustment('adj-1-1', 'unresolved', null))
     const adj = result.current.draft.unresolvedAdjustments[0]
     expect(adj.resolved).toBe(false)
@@ -168,15 +168,17 @@ describe('BUG-004.1: normal AI items derive missing line totals safely', () => {
       roundingAdjustmentSen: 0, totalSen: 800, warnings: [],
     }, seq))
     const id = result.current.draft.items[0].id
-    // Edit quantity: the qty × unit mismatch warning recomputes from the new
-    // values — no stale 200-sen savings shown against the new qty.
+    // Phase 9C (UX-002): the qty × unit mismatch puts the item in override
+    // mode, and a qty edit PRESERVES the net line total (800) — no silent
+    // recalculation. The reconciliation warning always recomputes live from
+    // the current values (qty 1 × 10.00 vs line 8.00), so no stale savings
+    // figure is ever shown against a new quantity.
     act(() => result.current.updateItem(id, { quantity: 1 }))
+    expect(result.current.draft.items[0].lineTotalSen).toBe(800)
     const v = validateDraft(result.current.draft)
     const itemWarning = v.warnings.find((w) => w.includes('"A"'))
-    if (itemWarning) {
-      expect(itemWarning).toContain('1.00') // recomputed from qty 1 × 10.00
-      expect(itemWarning).not.toContain('8.00')
-    }
+    expect(itemWarning).toContain('10.00') // recomputed from qty 1 × 10.00
+    expect(itemWarning).toContain('8.00') // net line total preserved
   })
 })
 

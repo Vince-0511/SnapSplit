@@ -34,6 +34,17 @@ All core functionality is deployed and owner-accepted:
   a structured promotions array that survives AI association variability
   (leader review is always required for uncertain promotions). Accepted on
   production (10/10).
+- Unified calculation controls across AI-scanned and manually entered
+  receipts: reconciling AI line totals load in automatic mode while
+  discounted or mismatched line totals stay in override mode; switching a
+  discounted line back to automatic requires explicit confirmation;
+  explicit "Calculate unit price" action (exact integer-sen division,
+  derived values labelled, original prices never overwritten); AI-extracted
+  subtotal and printed total preserved as the reconciliation reference;
+  extracted tax/service amounts display their inferred effective
+  percentages labelled approximate and only switch to percentage-based
+  calculation on explicit leader confirmation; unknown amounts remain
+  unknown; every edit invalidates confirmation.
 - Individual, quantity and shared item allocations with live sync, and
   proportional pre-lock estimates based on each participant's currently
   claimed share of the full receipt.
@@ -61,14 +72,14 @@ extraction) · deployed on Vercel.
   production)
 - `supabase/functions/scan-receipt/` — receipt-scanning Edge Function
 - `docs/` — architecture, data contract, testing results, backlog
-- `tests/` — 335 automated tests (34 files, all passing)
+- `tests/` — 345 automated tests (35 files, all passing)
 
 ## Development
 
 ```bash
 npm ci
 npm run dev        # local dev server (mock or live via .env.local)
-npm run test       # 225 tests
+npm run test       # 345 tests
 npm run lint
 npm run build      # production build → dist/
 ```

@@ -161,21 +161,31 @@ describe('Phase 9A: AI-extracted value preservation', () => {
       subtotalSen: 2700, taxSen: 162, serviceChargeSen: 270, discountSen: 0,
       roundingAdjustmentSen: 0, totalSen: 3132, warnings: [],
     })
-    // Normal AI items (no itemLevelDiscountSen metadata) get auto mode,
-    // matching manual-entry items; folded items would be false.
+    // Phase 9C (UX-002): a qty × unit vs line mismatch on a normal AI item
+    // indicates a folded discount/discrepancy — the item loads in override
+    // mode and the net line total is PRESERVED (never silently recalculated
+    // by a qty change). Return-to-auto is an explicit leader action via the
+    // editor chip (with confirmation when the discount is flagged).
     expect(aiDraft.items.every((i) => i.lineTotalAuto === true)).toBe(true)
     // AI subtotal: undefined = manual mode, extracted 2700 authoritative.
     expect(aiDraft.subtotalAuto).toBeUndefined()
 
-    // Normal AI items (no metadata): qty change recalculates the line total
-    // (auto mode, matching manual-entry items).
     const { result } = renderHook(() => useReceiptDraft('r'))
     let seq
     act(() => { seq = result.current.startScan() })
     act(() => result.current.loadFromScan(aiDraft, seq))
     const id = result.current.draft.items[0].id
+    // Chicken Chop loads in override mode (qty × unit ≠ line) — the net 1500
+    // survives a qty edit untouched.
+    expect(result.current.draft.items[0].lineTotalAuto).toBe(false)
     act(() => result.current.updateItem(id, { quantity: 2 }))
-    expect(result.current.draft.items[0].lineTotalSen).toBe(3600) // 2 × 1800
+    expect(result.current.draft.items[0].lineTotalSen).toBe(1500) // preserved
+    // The Coffee line (qty × unit matches) loads in auto mode and does
+    // recalculate from qty changes.
+    const coffeeId = result.current.draft.items[1].id
+    expect(result.current.draft.items[1].lineTotalAuto).toBe(true)
+    act(() => result.current.updateItem(coffeeId, { quantity: 3 }))
+    expect(result.current.draft.items[1].lineTotalSen).toBe(1800) // 3 × 600
     // AI subtotal: extracted 2700 authoritative (manual mode) — the leader
     // reviews and updates it if needed.
     expect(result.current.draft.subtotalSen).toBe(2700)

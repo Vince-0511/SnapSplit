@@ -138,14 +138,14 @@ deadline; revisit after submission.
   (`promotions` array; Gemini association nondeterminism handled via
   structured capture), leader resolution workflow, publication gating.
   docs/TESTING.md §39–40.
-- **UX-002 (PAUSED — provisionally approved plan, refinements recorded,
-  NOT implemented):** unify manual and AI receipt calculation controls by
-  reusing the existing manual implementation (components, hooks,
-  utilities — no separate AI engine). Requirements: preserve AI-extracted
-  values initially; derive effective tax/service rates where
-  mathematically valid and label them as inferred; require confirmation
-  only when switching from extracted amounts to automatic rate
-  calculation (not on every slider movement); explicit Calculate unit
-  price action; protect original unit prices and discounted line totals
-  from silent overwriting; preserve the 299-test baseline across 30
-  files.
+- ~~UX-002: unify manual and AI receipt calculation controls~~ **COMPLETE —
+  owner local acceptance 21/21** (frontend only; no DB/RPC/Edge
+  Function/AI prompt changes). Shared receipt editor for both sources:
+  automatic and manual line-total modes (reconciling AI lines load
+  automatic; discounted/mismatched lines stay override); discount
+  overwrite confirmation; exact unit-price derivation with derived
+  labelling; extracted subtotal/printed total preservation; approximate
+  effective rates with explicit activation of percentage-based
+  calculation; unknown-value preservation; confirmation invalidation and
+  publication safeguards retained. docs/TESTING.md §42. **Production
+  acceptance pending.**

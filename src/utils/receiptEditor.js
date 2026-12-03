@@ -69,7 +69,10 @@ export function toEditableDraft(extractionDraft) {
     items: extractionDraft.items.map((item) => ({
       ...item,
       id: newItemId(),
-      unitPriceDerived: false, // extracted values are never 'derived'
+      // Extracted unit prices are never 'derived', and a folded item-level
+      // discount is preserved so the confirmation flow can warn before any
+      // restore-to-auto recalculates the net line total away.
+      unitPriceDerived: false,
       // BUG-004/9A: items with an Edge-Function-folded item-level discount
       // have an authoritative NET line total — they start in override mode
       // (never auto-recalculated). Normal AI items get auto mode, matching
