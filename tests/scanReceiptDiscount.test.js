@@ -139,8 +139,15 @@ describe('BUG-004: discount classification (validation layer)', () => {
     // association requires explicit leader resolution.
     expect(r.draft.items).toHaveLength(1)
     expect(r.draft.discountSen).toBeNull()
-    expect(r.draft.warnings.some((w) => /Unresolved adjustment/i.test(w))).toBe(true)
-    expect(r.draft.warnings.some((w) => /likely a promotion or discount/i.test(w))).toBe(true)
+    expect(r.draft.warnings.some((w) => /leader must resolve/i.test(w))).toBe(true)
+    // Structured contract: unresolved entry with candidate item reference.
+    expect(r.draft.unresolvedAdjustments).toHaveLength(1)
+    expect(r.draft.unresolvedAdjustments[0]).toEqual(expect.objectContaining({
+      name: 'REFUND ORDER 123', magnitudeSen: 300,
+      likelyType: 'unknown', resolved: false,
+      candidateItemIds: expect.arrayContaining(['Meal']),
+    }))
+    expect(r.draft.unresolvedAdjustments[0].adjustmentId).toMatch(/^adj-/)
   })
 
   it('unknown negative adjustment (no promotion marker): actionable unresolved warning, excluded from items', () => {
@@ -152,8 +159,9 @@ describe('BUG-004: discount classification (validation layer)', () => {
       subtotalSen: 1000, totalSen: 850,
     }))
     expect(r.draft.items).toHaveLength(1) // excluded from claimable items
-    expect(r.draft.warnings.some((w) => /Unresolved adjustment/i.test(w))).toBe(true)
-    expect(r.draft.warnings.some((w) => /unclassified/i.test(w))).toBe(true)
+    expect(r.draft.warnings.some((w) => /leader must resolve/i.test(w))).toBe(true)
+    // Structured contract: unresolved, likelyType unknown, candidate = Meal.
+    expect(r.draft.unresolvedAdjustments[0].likelyType).toBe('unknown')
     // Unresolved → discountSen NOT auto-assigned (leader resolves manually).
     expect(r.draft.discountSen).toBeNull()
   })
@@ -233,7 +241,7 @@ describe('BUG-004: discount classification (validation layer)', () => {
     // discountSen keeps only the model-classified bill-level value (50);
     // the PROMO line is an unresolved adjustment for leader resolution.
     expect(r.draft.discountSen).toBe(50)
-    expect(r.draft.warnings.some((w) => /Unresolved adjustment/i.test(w))).toBe(true)
+    expect(r.draft.warnings.some((w) => /leader must resolve/i.test(w))).toBe(true)
   })
 
   it('normalization is idempotent: promotion-marked excluded lines do not re-enter', () => {
@@ -266,7 +274,7 @@ describe('BUG-004: discount classification (validation layer)', () => {
       subtotalSen: 1000, taxSen: 0, serviceChargeSen: 0, discountSen: 0,
       roundingAdjustmentSen: 0, totalSen: 1000,
     }))
-    expect(r.draft.warnings.some((w) => /Unresolved adjustment/i.test(w))).toBe(true)
+    expect(r.draft.warnings.some((w) => /leader must resolve/i.test(w))).toBe(true)
   })
 
   it('existing manual entry path: createEmptyDraft + positive-only validation unchanged', () => {

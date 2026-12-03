@@ -37,15 +37,39 @@ export function useReceiptDraft(roomId) {
   const loadFromScan = useCallback((extractionDraft, seq) => {
     if (seq !== scanSeq.current) return false // stale response — discard
     const editable = toEditableDraft(extractionDraft)
-    setDraft({
-      ...editable,
-      items: editable.items.map((item) => {
-        const derived = deriveUnitPrice(item)
-        return derived !== null
-          ? { ...item, unitPriceSen: derived, unitPriceDerived: true }
-          : item
-      }),
+    // Phase 9A.5: derive missing unit prices (divisible qty/line) and missing
+    // line totals (qty × unit) — both only when mathematically valid, both
+    // never overwriting present values. Items also gain lineTotalAuto so the
+    // editor treats them like manual-entry items (auto badge, override chip).
+    const items = editable.items.map((item) => {
+      // BUG-004: folded items (itemLevelDiscountSen present, lineTotalAuto
+      // false) keep their authoritative net line total — no auto-recalc.
+      if (item.lineTotalAuto === false) return { ...item }
+      // An item that is a candidate of an UNRESOLVED adjustment must not
+      // have its missing line total silently filled with qty × unit — the
+      // promotion may be item-level and would be silently erased.
+      const candidateOfUnresolved =
+        (editable.unresolvedAdjustments ?? []).some(
+          (a) => a && a.resolved === false &&
+            (a.candidateItemIds ?? []).includes(item.name))
+      let next = { ...item, lineTotalAuto: !candidateOfUnresolved }
+      if (!candidateOfUnresolved) {
+        const derived = deriveUnitPrice(next)
+        if (derived !== null) {
+          next = { ...next, unitPriceSen: derived, unitPriceDerived: true }
+        }
+        if (next.lineTotalSen === null) {
+          const computed = autoLineTotal(next)
+          if (computed !== null) next = { ...next, lineTotalSen: computed }
+        }
+      }
+      return next
     })
+    // Auto subtotal follows derived line totals when in auto mode
+    // (subtotalAuto undefined on AI drafts = auto, same as manual default).
+    const subtotalSen = editable.subtotalAuto === false
+      ? editable.subtotalSen : autoSubtotal(items)
+    setDraft({ ...editable, items, subtotalSen })
     setConfirmed(false)
     return true
   }, [scanSeq])
@@ -273,6 +297,61 @@ export function useReceiptDraft(roomId) {
     [updateDraft],
   )
 
+  /**
+   * Phase 9A (BUG-004): leader resolution for one unresolved adjustment.
+   * Applied exactly once (the entry flips resolved: true and is removed from
+   * the pending list). resolution types:
+   *  - 'item-level': fold magnitude into the associated item's line total
+   *    (line − magnitude ≥ 0 enforced; original unit price preserved).
+   *  - 'bill-level': add magnitude to discountSen (positive, subtracted by
+   *    the engine).
+   *  - 'included': no financial change — the leader confirms the amount is
+   *    already included in an existing value.
+   *  - 'unresolved': no financial change — explicitly left unresolved.
+   */
+  const resolveAdjustment = useCallback(
+    (adjustmentId, resolution, targetItemId) => updateDraft((d) => {
+      const adj = (d.unresolvedAdjustments ?? []).find((a) => a.adjustmentId === adjustmentId)
+      if (!adj || adj.resolved) return d // exactly once
+
+      if (resolution === 'item-level') {
+        const target = (d.items ?? []).find((i) => i.id === targetItemId)
+        if (!target) return d
+        const current = target.lineTotalSen
+        if (current === null || current - adj.magnitudeSen < 0) return d // invalid negative net
+        return {
+          ...d,
+          items: d.items.map((i) =>
+            i.id === targetItemId
+              ? { ...i, lineTotalSen: current - adj.magnitudeSen, lineTotalAuto: false }
+              : i),
+          unresolvedAdjustments: (d.unresolvedAdjustments ?? []).map((a) =>
+            a.adjustmentId === adjustmentId ? { ...a, resolved: true, resolution: 'item-level', resolvedItemId: targetItemId } : a),
+        }
+      }
+      if (resolution === 'bill-level') {
+        return {
+          ...d,
+          discountSen: (d.discountSen ?? 0) + adj.magnitudeSen,
+          unresolvedAdjustments: (d.unresolvedAdjustments ?? []).map((a) =>
+            a.adjustmentId === adjustmentId ? { ...a, resolved: true, resolution: 'bill-level' } : a),
+        }
+      }
+      // 'included': no financial change — explicitly confirmed as already
+      // included, so it no longer blocks. 'unresolved': explicitly retained
+      // as unresolved — resolved stays FALSE so it remains in the panel and
+      // continues blocking publication until the leader resolves it.
+      return {
+        ...d,
+        unresolvedAdjustments: (d.unresolvedAdjustments ?? []).map((a) =>
+          a.adjustmentId === adjustmentId
+            ? { ...a, resolved: resolution !== 'unresolved', resolution }
+            : a),
+      }
+    }),
+    [updateDraft],
+  )
+
   const confirm = useCallback(() => setConfirmed(true), [])
 
   const clearDraft = useCallback(() => {
@@ -288,6 +367,7 @@ export function useReceiptDraft(roomId) {
     loadFromScan, startScan, startManualEntry,
     updateMerchant, updateAmount, updateFinancialField, restoreSubtotalAuto,
     setRateCharge, restoreRateChargeAuto, setManualCharge,
+    resolveAdjustment,
     addItem, removeItem, updateItem,
     confirm, clearDraft,
   }

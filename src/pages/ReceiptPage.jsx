@@ -505,6 +505,7 @@ function ReceiptPage() {
               onAmount={draftStore.updateFinancialField}
               onRate={draftStore.setRateCharge}
               onRestoreRateAuto={draftStore.restoreRateChargeAuto}
+              onResolveAdjustment={draftStore.resolveAdjustment}
               onRestoreSubtotalAuto={draftStore.restoreSubtotalAuto}
               onAddItem={draftStore.addItem}
               onRemoveItem={draftStore.removeItem}

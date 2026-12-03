@@ -161,20 +161,44 @@ describe('Phase 9A: AI-extracted value preservation', () => {
       subtotalSen: 2700, taxSen: 162, serviceChargeSen: 270, discountSen: 0,
       roundingAdjustmentSen: 0, totalSen: 3132, warnings: [],
     })
-    expect(aiDraft.items.every((i) => i.lineTotalAuto !== true)).toBe(true)
+    // Normal AI items (no itemLevelDiscountSen metadata) get auto mode,
+    // matching manual-entry items; folded items would be false.
+    expect(aiDraft.items.every((i) => i.lineTotalAuto === true)).toBe(true)
+    // AI subtotal: undefined = manual mode, extracted 2700 authoritative.
     expect(aiDraft.subtotalAuto).toBeUndefined()
 
-    // Editing a quantity on an AI item does NOT rewrite its line total.
+    // Normal AI items (no metadata): qty change recalculates the line total
+    // (auto mode, matching manual-entry items).
     const { result } = renderHook(() => useReceiptDraft('r'))
     let seq
     act(() => { seq = result.current.startScan() })
     act(() => result.current.loadFromScan(aiDraft, seq))
     const id = result.current.draft.items[0].id
     act(() => result.current.updateItem(id, { quantity: 2 }))
-    expect(result.current.draft.items[0].lineTotalSen).toBe(1500) // preserved
-    expect(result.current.draft.subtotalSen).toBe(2700) // preserved
-    // Validation of the AI draft is unchanged.
-    expect(validateDraft(result.current.draft).subtotalDiffSen).toBe(0)
+    expect(result.current.draft.items[0].lineTotalSen).toBe(3600) // 2 × 1800
+    // AI subtotal: extracted 2700 authoritative (manual mode) — the leader
+    // reviews and updates it if needed.
+    expect(result.current.draft.subtotalSen).toBe(2700)
+    // Folded items (itemLevelDiscountSen present) PRESERVE their net line
+    // total — the discount is not silently erased by a qty change.
+    const foldedDraft = toEditableDraft({
+      merchantName: 'Folded', currency: 'MYR',
+      items: [{ name: 'Promo Item', quantity: 1, unitPriceSen: 1850, lineTotalSen: 1295, itemLevelDiscountSen: 555 }],
+      subtotalSen: 1295, taxSen: 0, serviceChargeSen: 0, discountSen: 0,
+      roundingAdjustmentSen: 0, totalSen: 1295, warnings: [],
+    })
+    expect(foldedDraft.items[0].lineTotalAuto).toBe(false)
+    const r2 = renderHook(() => useReceiptDraft('r2'))
+    let seq2
+    act(() => { seq2 = r2.result.current.startScan() })
+    act(() => r2.result.current.loadFromScan(foldedDraft, seq2))
+    const fid = r2.result.current.draft.items[0].id
+    act(() => r2.result.current.updateItem(fid, { quantity: 2 }))
+    expect(r2.result.current.draft.items[0].lineTotalSen).toBe(1295) // preserved
+    // The folded item's own validation still records the qty × unit vs line
+    // difference (leader review), not silently erased.
+    const foldedValidation = validateDraft(r2.result.current.draft)
+    expect(foldedValidation.warnings.some((w) => w.includes('Promo Item'))).toBe(true)
   })
 
   it('AI drafts can still opt into auto mode explicitly per item (restore chip)', () => {

@@ -131,9 +131,21 @@ deadline; revisit after submission.
 - ~~9B.3 targeted fixes~~ **COMPLETE** — BUG-001 partial-claim estimates
   fixed, UX-001 leader tax/SC rate controls added, BUG-002/003
   owner-review corrections, production regression 12/12 (§37).
-- ~~BUG-004: intelligent receipt discount classification~~ **IMPLEMENTED,
-  owner-accepted (16/16); awaiting production Edge Function deployment** —
-  item-level promotions folded into authoritative discounted line totals
-  (original unit prices preserved), bill-level promotions into
-  `discountSen`, uncertain negative adjustments require leader resolution;
-  sandbox-verified end-to-end (§39).
+- ~~BUG-004: intelligent receipt discount classification~~ **COMPLETE —
+  owner sandbox acceptance 12/12 (structured promotion contract); awaiting
+  production Edge Function deployment** — three-layer discount
+  classification plus the structured promotion extraction contract
+  (`promotions` array; Gemini association nondeterminism handled via
+  structured capture), leader resolution workflow, publication gating.
+  docs/TESTING.md §39–40.
+- **UX-002 (PAUSED — provisionally approved plan, refinements recorded,
+  NOT implemented):** unify manual and AI receipt calculation controls by
+  reusing the existing manual implementation (components, hooks,
+  utilities — no separate AI engine). Requirements: preserve AI-extracted
+  values initially; derive effective tax/service rates where
+  mathematically valid and label them as inferred; require confirmation
+  only when switching from extracted amounts to automatic rate
+  calculation (not on every slider movement); explicit Calculate unit
+  price action; protect original unit prices and discounted line totals
+  from silent overwriting; preserve the 299-test baseline across 30
+  files.

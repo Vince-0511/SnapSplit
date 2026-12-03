@@ -29,8 +29,10 @@ All core functionality is deployed and owner-accepted:
   precise inputs (with manual override and auto/restore modes), and
   intelligent promotion classification — item-level discounts fold into
   authoritative discounted line totals, bill-level discounts into the
-  discount field, and ambiguous negative adjustments always require leader
-  resolution before publication.
+  discount field, ambiguous negative adjustments always require leader
+  resolution before publication, and every visible promotion is captured in
+  a structured promotions array that survives AI association variability
+  (leader review is always required for uncertain promotions).
 - Individual, quantity and shared item allocations with live sync, and
   proportional pre-lock estimates based on each participant's currently
   claimed share of the full receipt.
@@ -58,7 +60,7 @@ extraction) · deployed on Vercel.
   production)
 - `supabase/functions/scan-receipt/` — receipt-scanning Edge Function
 - `docs/` — architecture, data contract, testing results, backlog
-- `tests/` — 299 automated tests (30 files, all passing)
+- `tests/` — 335 automated tests (34 files, all passing)
 
 ## Development
 

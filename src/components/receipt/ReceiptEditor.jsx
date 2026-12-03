@@ -431,6 +431,7 @@ function ItemRow({ item, errors, onChange, onRemove, canRemove }) {
 }
 
 const STATUS_META = {
+  UNRESOLVED_ADJUSTMENTS: { tone: 'warning', label: 'Unresolved adjustments — leader review required' },
   INCOMPLETE: { tone: 'warning', label: 'Incomplete — fill every amount' },
   INVALID: { tone: 'error', label: 'Invalid — fix the highlighted fields' },
   SUBTOTAL_MISMATCH: { tone: 'warning', label: 'Item lines ≠ subtotal' },
@@ -448,7 +449,7 @@ function effectiveBp(subtotalSen, amountSen) {
 export default function ReceiptEditor({
   draft, validation, confirmed, previewUrl,
   onMerchant, onAmount, onRate, onRestoreRateAuto, onRestoreSubtotalAuto,
-  onAddItem, onRemoveItem, onItem, onConfirm, onPublish,
+  onAddItem, onRemoveItem, onItem, onConfirm, onPublish, onResolveAdjustment,
   publishing = false,
 }) {
   // The confirmation lives in the draft store (reset on any edit); the
@@ -651,6 +652,65 @@ export default function ReceiptEditor({
           )
         })()}
       </Card>
+
+      {Array.isArray(draft.unresolvedAdjustments) &&
+        draft.unresolvedAdjustments.some((a) => a && a.resolved === false) && (
+        <Card>
+          <h3 className="font-semibold">Unresolved adjustments</h3>
+          <p className="mt-1 text-xs text-ink-secondary">
+            These promotion/adjustment lines could not be classified
+            automatically. Resolve each one before publishing.
+          </p>
+          <ul className="mt-2 divide-y divide-line">
+            {draft.unresolvedAdjustments
+              .filter((a) => a && a.resolved === false)
+              .map((adj) => (
+                <li key={adj.adjustmentId} className="py-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-medium">{adj.name}</span>
+                    <span className="font-semibold text-warning">
+                      −{formatMYR(adj.magnitudeSen)}
+                    </span>
+                  </div>
+                  {adj.candidateItemIds?.length > 0 && (
+                    <p className="mt-0.5 text-xs text-ink-secondary">
+                      Adjacent to: {adj.candidateItemIds.join(', ')}
+                    </p>
+                  )}
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {draft.items
+                      .filter((i) => adj.candidateItemIds?.includes(i.name))
+                      .map((item) => (
+                        <button key={item.id} type="button"
+                          className="min-h-8 rounded-full border border-primary/40 px-2.5 text-xs font-semibold text-primary hover:bg-primary-soft"
+                          onClick={() => onResolveAdjustment(adj.adjustmentId, 'item-level', item.id)}>
+                          Apply to {item.name}
+                        </button>
+                      ))}
+                    <button type="button"
+                      className="min-h-8 rounded-full border border-primary/40 px-2.5 text-xs font-semibold text-primary hover:bg-primary-soft"
+                      onClick={() => onResolveAdjustment(adj.adjustmentId, 'bill-level', null)}
+                      aria-label={`Classify ${adj.name} as a bill-level discount`}>
+                      Bill-level discount
+                    </button>
+                    <button type="button"
+                      className="min-h-8 rounded-full border border-line px-2.5 text-xs font-semibold text-ink-secondary hover:bg-page"
+                      onClick={() => onResolveAdjustment(adj.adjustmentId, 'included', null)}
+                      aria-label={`Confirm ${adj.name} is already included in an existing amount`}>
+                      Already included
+                    </button>
+                    <button type="button"
+                      className="min-h-8 rounded-full border border-line px-2.5 text-xs font-semibold text-ink-secondary hover:bg-page"
+                      onClick={() => onResolveAdjustment(adj.adjustmentId, 'unresolved', null)}
+                      aria-label={`Leave ${adj.name} unresolved`}>
+                      Leave unresolved
+                    </button>
+                  </div>
+                </li>
+              ))}
+          </ul>
+        </Card>
+      )}
 
       <Card>
         <label className="flex items-start gap-3 text-sm">

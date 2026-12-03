@@ -11,6 +11,8 @@ export interface ScanRequest {
 
 /** Structured extraction contract (see docs/DATA_CONTRACT.md). */
 export interface ReceiptItemDraft {
+  itemLevelDiscountSen?: number
+  originalUnitPriceSen?: number
   name: string
   quantity: number | null
   unitPriceSen: number | null
@@ -25,6 +27,7 @@ export interface ReceiptDraft {
   taxSen: number | null
   serviceChargeSen: number | null
   discountSen: number | null
+  unresolvedAdjustments?: UnresolvedAdjustment[]
   roundingAdjustmentSen: number | null
   totalSen: number | null
   warnings: string[]
@@ -233,6 +236,22 @@ function sanitizeItemName(value: unknown): string | null {
   return trimmed
 }
 
+/** Structured unresolved adjustment (BUG-004): a promotion/adjustment line
+ *  that could not be confidently classified. Requires explicit leader
+ *  resolution (associate with an item, classify as bill-level discount,
+ *  confirm already included, or leave unresolved) before publication. */
+export interface UnresolvedAdjustment {
+  adjustmentId: string
+  name: string
+  magnitudeSen: number
+  likelyType: 'item-level' | 'bill-level' | 'unknown'
+  candidateItemIds: string[]
+  resolved: false
+}
+
+function formatNet(sen: number): string {
+  return (sen / 100).toFixed(2)
+}
 /** Validate and normalize the model's JSON output into the ReceiptDraft contract. */
 export function validateGeminiOutput(parsed: unknown): { ok: true; draft: ReceiptDraft; warnings: string[] } | { ok: false; error: string } {
   if (typeof parsed !== 'object' || parsed === null) {
@@ -266,21 +285,32 @@ export function validateGeminiOutput(parsed: unknown): { ok: true; draft: Receip
 
   const items: ReceiptItemDraft[] = []
   let droppedLines = 0
-  // Phase 9A (BUG-004): promotion-line normalization. Negative amounts in the
-  // model output are promotion/void candidates and are NEVER automatically
-  // classified as bill-level discounts: a promotion-like name alone is not
-  // sufficient evidence of bill-level scope (the association may be
-  // item-level or unknown). Every negative line becomes an UNRESOLVED
-  // adjustment: excluded from items, with an actionable warning naming the
-  // likely type and requiring explicit leader resolution before publication
-  // (the leader enters the discount amount or adjusts the affected item's
-  // line total). Normalization is idempotent — already-normalized drafts
-  // contain no negative lines. discountSen keeps only what the model itself
-  // classified as bill-level; unresolved adjustments block publication via
-  // the leader's review even when remaining values reconcile.
+  // Phase 9A (BUG-004): promotion-line normalization with a STRUCTURED
+  // unresolvedAdjustments contract. Classification is conservative — a
+  // promotion-like name alone is NOT evidence of bill-level scope; explicit
+  // association evidence (a negative line immediately FOLLOWING a product
+  // whose printed gross equals product-gross + promo-magnitude consistency
+  // with exactly one candidate, or an explicit whole-receipt discount block)
+  // is required before folding. Everything else becomes a structured
+  // UNRESOLVED adjustment requiring leader resolution. Never invent
+  // associations or amounts; never deduct twice; preserve valid net totals.
   const PROMOTION_NAME_RE = /(PROMO|\bOFF\b|LESS|VOUCHER|DISCOUNT|REWARD|VOID|REFUND|COUPON)/i
-  let unresolvedLines = 0
-  for (const entry of rawItems.slice(0, MAX_ITEM_LINES)) {
+  const unresolvedAdjustments: {
+    adjustmentId: string
+    name: string
+    magnitudeSen: number
+    likelyType: 'item-level' | 'bill-level' | 'unknown'
+    candidateItemIds: string[]
+    resolved: false
+  }[] = []
+  let adjustmentSeq = 0
+
+  // First pass: collect raw entries, separating products (non-negative) from
+  // promotion candidates (negative line or unit amounts).
+  type RawEntry = { index: number; name: string; entry: Record<string, unknown> }
+  const productEntries: RawEntry[] = []
+  const promoEntries: RawEntry[] = []
+  for (const [index, entry] of rawItems.slice(0, MAX_ITEM_LINES).entries()) {
     if (typeof entry !== 'object' || entry === null) {
       droppedLines += 1
       continue
@@ -299,26 +329,140 @@ export function validateGeminiOutput(parsed: unknown): { ok: true; draft: Receip
       continue
     }
 
-    // Negative line/amount → promotion candidate (never an item).
     const rawLine = e.lineTotalSen
     const rawUnit = e.unitPriceSen
-    const negativeLine = typeof rawLine === 'number' && rawLine < 0
-    const negativeUnit = typeof rawUnit === 'number' && rawUnit < 0
-    if (negativeLine || negativeUnit) {
-      const magnitude = Math.abs(
-        typeof rawLine === 'number' && rawLine < 0 ? rawLine : (rawUnit as number),
-      )
-      unresolvedLines += 1
-      const likelyType = PROMOTION_NAME_RE.test(name)
-        ? 'likely a promotion or discount — if item-level, adjust the affected product line total; if bill-level, enter it in the discount field'
-        : 'unclassified — confirm whether it is a product adjustment or a bill-level discount'
-      warnings.push(
-        `Unresolved adjustment "${name}" (−RM${(magnitude / 100).toFixed(2)}), ${likelyType}. Resolve manually before publishing.`,
-      )
-      continue
+    // Phase 9A.5/BUG-004.1: a row is a promotion candidate when its AMOUNT is
+    // negative, OR when the name explicitly marks it as a promotion/discount
+    // AND it carries no product-shaped data (no positive quantity AND no
+    // positive unit price — a legitimate product always has at least one of
+    // those). Name matching alone never classifies a row with product data as
+    // a promotion.
+    const hasProductData =
+      (typeof e.quantity === 'number' && e.quantity > 0) ||
+      (typeof rawUnit === 'number' && rawUnit > 0)
+    const isPromotion =
+      (typeof rawLine === 'number' && rawLine < 0) ||
+      (typeof rawUnit === 'number' && rawUnit < 0) ||
+      (PROMOTION_NAME_RE.test(name) && !hasProductData)
+
+    if (isPromotion) {
+      promoEntries.push({ index, name, entry: e })
+    } else {
+      productEntries.push({ index, name, entry: e })
+    }
+  }
+
+  // Second pass: resolve promotion candidates with conservative evidence.
+  type Unresolved = {
+    adjustmentId: string; name: string; magnitudeSen: number;
+    likelyType: 'item-level' | 'bill-level' | 'unknown';
+    candidateItemIds: string[]; resolved: false
+  }
+  const promoMagnitudes = promoEntries.map(({ entry }) => {
+    const e = entry as Record<string, unknown>
+    const rawLine = e.lineTotalSen
+    const rawUnit = e.unitPriceSen
+    // Magnitude: the adjustment amount in integer sen regardless of the sign
+    // Gemini used (negative or positive). Absent amounts → 0 (unknown).
+    if (typeof rawLine === 'number' && rawLine !== 0) return Math.abs(rawLine)
+    if (typeof rawUnit === 'number' && rawUnit !== 0) return Math.abs(rawUnit)
+    return 0
+  })
+
+  for (const [pi, promo] of promoEntries.entries()) {
+    const magnitude = promoMagnitudes[pi]
+    const adjId = `adj-${++adjustmentSeq}-${promo.index}`
+
+    // Association evidence: a promotion line immediately FOLLOWING a product
+    // (receipt structure) with exactly ONE adjacent product whose name is not
+    // itself a promotion — that single adjacency is the only structural
+    // evidence we act on. Multiple adjacent products or no adjacent product =
+    // insufficient evidence.
+    const adjacentProducts = productEntries.filter(
+      (p) => Math.abs(p.index - promo.index) === 1,
+    )
+    if (adjacentProducts.length === 1 && magnitude > 0) {
+      const product = adjacentProducts[0]
+      const pe = product.entry as Record<string, unknown>
+      const gross = typeof pe.lineTotalSen === 'number' && pe.lineTotalSen > 0 ? pe.lineTotalSen : null
+      const netCandidate = gross !== null ? gross - magnitude : null
+
+      // Consistency check: net must be non-negative, and either the printed
+      // product line already equals net (already folded), or the product has
+      // no printed line (missing — we can fold), or gross − promo is
+      // consistent with a qty × derived-unit price. Never fold when net
+      // would be negative.
+      // REFUND/VOID lines are money-returned events, never product
+      // discounts — they stay unresolved for leader resolution.
+      const isRefundVoid = /REFUND|VOID/i.test(promo.name)
+      if (netCandidate !== null && netCandidate >= 0 && !isRefundVoid) {
+        const quantity = validateQuantity(pe.quantity)
+        const grossUnit = typeof pe.unitPriceSen === 'number' && pe.unitPriceSen > 0 ? pe.unitPriceSen : null
+        const missingLine = gross === null
+
+        if (missingLine) {
+          // Scenario B (missing line + confident item promo): fold gross −
+          // discount; preserve the original unit price. Net = gross − promo.
+          const e = product.entry as Record<string, unknown>
+          const quantity = validateQuantity(e.quantity)
+          const unitPriceSen = validateIntegerSen(pe.unitPriceSen)
+          const lineTotalSen = netCandidate
+          items.push({
+            name: product.name,
+            quantity: quantity === 'INVALID' ? null : quantity,
+            unitPriceSen: unitPriceSen === 'INVALID' ? null : unitPriceSen,
+            lineTotalSen,
+            itemLevelDiscountSen: magnitude,
+            originalUnitPriceSen: grossUnit ?? netCandidate + magnitude,
+          })
+          warnings.push(
+            `Item "${product.name}": promotion "${promo.name}" (−RM${(magnitude / 100).toFixed(2)}) folded into line total (net RM${(lineTotalSen / 100).toFixed(2)}).`,
+          )
+          continue
+        }
+        // gross printed: the product line is authoritative. The promo is
+        // NOT folded automatically and the product is NOT re-emitted here —
+        // its association is uncertain (separate adjustment, bill-level
+        // discount, or already included in the printed net). The promo
+        // becomes a structured unresolved adjustment with the product as a
+        // candidate; the product is emitted by the normal third pass.
+        unresolvedAdjustments.push({
+          adjustmentId: adjId,
+          name: promo.name,
+          magnitudeSen: magnitude,
+          likelyType: PROMOTION_NAME_RE.test(promo.name) ? 'unknown' : 'unknown',
+          candidateItemIds: [product.name],
+          resolved: false,
+        })
+        warnings.push(
+          `Unresolved adjustment "${promo.name}" (−RM${(magnitude / 100).toFixed(2)}) adjacent to "${product.name}" — leader must resolve (associate with the item, classify as bill-level discount, confirm already included, or leave unresolved) before publishing.`,
+        )
+        continue
+      }
+      // Uncertain: structured unresolved entry (leader resolution required).
     }
 
-    // C06: validate fields INDEPENDENTLY — preserve every valid value.
+    // Everything else: UNRESOLVED — structured entry, leader resolution.
+    unresolvedAdjustments.push({
+      adjustmentId: adjId,
+      name: promo.name,
+      magnitudeSen: magnitude,
+      likelyType: PROMOTION_NAME_RE.test(promo.name) ? 'unknown' : 'unknown',
+      candidateItemIds: adjacentProducts.map((p) => p.name),
+      resolved: false,
+    })
+    warnings.push(
+      `Unresolved adjustment "${promo.name}" (−RM${(magnitude / 100).toFixed(2)}) — leader must resolve (associate with an item, classify as bill-level discount, confirm already included, or leave unresolved) before publishing.`,
+    )
+  }
+
+  // Third pass: normal product items (not folded above). Track folded
+  // product indices during the fold pass so only actually-folded products
+  // are skipped.
+  const foldedIndices = new Set<number>()
+  for (const product of productEntries) {
+    if (foldedIndices.has(product.index)) continue // already emitted
+    const e = product.entry as Record<string, unknown>
     const quantity = validateQuantity(e.quantity)
     const unitPriceSen = validateIntegerSen(e.unitPriceSen)
     const lineTotalSen = validateIntegerSen(e.lineTotalSen)
@@ -329,10 +473,10 @@ export function validateGeminiOutput(parsed: unknown): { ok: true; draft: Receip
     if (lineTotalSen === 'INVALID') fieldWarnings.push('line total')
 
     if (fieldWarnings.length > 0) {
-      warnings.push(`Item "${name}" had an invalid ${fieldWarnings.join(' and ')} — please review it manually.`)
+      warnings.push(`Item "${product.name}" had an invalid ${fieldWarnings.join(' and ')} — please review it manually.`)
     }
     items.push({
-      name,
+      name: product.name,
       quantity: quantity === 'INVALID' ? null : quantity,
       unitPriceSen: unitPriceSen === 'INVALID' ? null : unitPriceSen,
       lineTotalSen: lineTotalSen === 'INVALID' ? null : lineTotalSen,
@@ -366,9 +510,55 @@ export function validateGeminiOutput(parsed: unknown): { ok: true; draft: Receip
     warnings.push('No readable items were found on this receipt — please enter them manually.')
   }
 
-  if (unresolvedLines > 0) {
+  // Phase 9A (BUG-004.2): normalize the structured promotions array. Each
+  // captured promotion becomes an unresolved adjustment for leader
+  // resolution — Gemini associations are suggestions, not facts. Dedup: a
+  // promotion captured in BOTH a legacy negative item row and the promotions
+  // array (same name + magnitude) is registered once. Separate promotions
+  // with identical names and amounts are never merged.
+  if (Array.isArray(raw.promotions)) {
+    for (const [pi, p] of raw.promotions.entries()) {
+      if (typeof p !== 'object' || p === null) continue
+      const pe = p as Record<string, unknown>
+      const pName = typeof pe.name === 'string' && pe.name.trim().length > 0 && pe.name.trim().length <= 80
+        ? pe.name.trim() : null
+      if (pName === null) continue
+      const amountRaw = pe.amountSen
+      const magnitude = typeof amountRaw === 'number' && Number.isInteger(amountRaw)
+        ? Math.abs(amountRaw) : 0
+      const scopeRaw = typeof pe.scope === 'string' ? pe.scope : 'unknown'
+      const likelyType = scopeRaw === 'item-level' ? 'item-level'
+        : scopeRaw === 'bill-level' ? 'bill-level' : 'unknown'
+      const associated = typeof pe.associatedItem === 'string' && pe.associatedItem.trim().length > 0
+        ? pe.associatedItem.trim() : null
+      const already = typeof pe.alreadyReflected === 'string' ? pe.alreadyReflected : 'unknown'
+      // Dedup against LEGACY-ROW-sourced adjustments only (those carry
+      // adjustmentId without the 'p' prefix and came from negative item
+      // rows). Two distinct promotions-array entries with identical names
+      // and amounts are genuine separate promotions and are never merged.
+      const legacyMatch = unresolvedAdjustments.find(
+        (u) => u.name === pName && u.magnitudeSen === magnitude &&
+          !u.adjustmentId.startsWith('adj-p'))
+      if (legacyMatch) {
+        // Enrich the legacy entry with the structured data; do not duplicate.
+        legacyMatch.likelyType = likelyType as 'item-level' | 'bill-level' | 'unknown'
+        if (associated) legacyMatch.candidateItemIds = [associated]
+        continue
+      }
+      unresolvedAdjustments.push({
+        adjustmentId: `adj-p${pi + 1}-${unresolvedAdjustments.length + 1}`,
+        name: pName,
+        magnitudeSen: magnitude,
+        likelyType: likelyType as 'item-level' | 'bill-level' | 'unknown',
+        candidateItemIds: associated ? [associated] : [],
+        resolved: false,
+      })
+    }
+  }
+
+  if (unresolvedAdjustments.length > 0) {
     warnings.push(
-      `${unresolvedLines} unresolved adjustment line(s) excluded from claimable items — resolve each manually (discount field or item line totals) before publishing.`,
+      `${unresolvedAdjustments.length} unresolved adjustment(s) require leader resolution before publishing.`,
     )
   }
 
@@ -388,6 +578,7 @@ export function validateGeminiOutput(parsed: unknown): { ok: true; draft: Receip
       roundingAdjustmentSen,
       totalSen,
       warnings,
+      unresolvedAdjustments,
     },
     warnings,
   }

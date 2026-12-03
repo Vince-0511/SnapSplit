@@ -1863,3 +1863,62 @@ existing-discount preservation, unresolved-bypass prevention, manual-path
 sanity. Suite total: **299 tests / 30 files, all PASS; lint clean; build
 succeeds.** Production deployment of the updated Edge Function remains
 pending owner approval.
+
+
+## 40. Phase 9A (BUG-004.1/004.2) — sandbox acceptance + structured promotion contract (ACCEPTED, 12/12)
+
+### Owner sandbox acceptance — 12/12 PASS
+
+Covering: promotion capture via legacy negative rows and the structured
+promotions array; item-level and bill-level routing; leader resolution
+workflow (apply to item, bill-level discount, already included, leave
+unresolved); duplicate deduction prevention; unknown-amount handling;
+extracted subtotal preservation; missing-value derivation safeguards;
+publication gating; and the Starbucks reproduction through publication and
+locking.
+
+### Structured promotion extraction contract (BUG-004.2)
+
+The Gemini response schema gained a `promotions` array — `{name, amountSen
+(integer|null, magnitude), scope ("item-level"|"bill-level"|"unknown"),
+associatedItem (string|null), alreadyReflected ("yes"|"no"|"unknown")}` —
+capturing every visible promotion separately from product items, even when
+the association is uncertain. The validation layer routes each promotion
+into the unresolvedAdjustments workflow: associations are suggestions, never
+facts; dedup against legacy-row-sourced entries only (identical-name/amount
+promotions-array entries are genuine separate promotions and are never
+merged); responses without the array remain backward compatible.
+
+### Leader resolution workflow
+
+The editor renders an "Unresolved adjustments" panel listing each entry with
+its magnitude and candidate items, offering: Apply to {item} (folds
+line − magnitude, integer-sen, negative-net rejected), Bill-level discount
+(adds to discountSen once), Already included (no deduction), Leave
+unresolved (retains resolved: false, stays blocking). Each resolution
+applies exactly once; resolved state survives edits; publication remains
+blocked while unresolved entries exist (validateDraft returns
+UNRESOLVED_ADJUSTMENTS with precedence over all other statuses on every
+frontend publication path).
+
+### Sandbox verification (executed)
+
+Live sandbox scans confirmed: folded-item protection (discounted line totals
+never recomputed from qty × original unit), unresolved-path preservation
+(products keep printed totals; promos excluded with structured entries),
+subtotal/total preservation, and the §39 Starbucks reproduction (published
+receipt locked through the authoritative workflow: shares 1372 + 953 =
+2325, RM 0.00 discrepancy).
+
+### Automated coverage
+
+`tests/promoContract.test.js` (14 tests): both Starbucks promotions captured
+independently; both line totals missing; single/neither association;
+legacy+array dedup without duplicate deduction; multiple identical-name
+promotions never merged; already-discounted totals preserved; unknown
+amounts; missing promotions with gross-vs-printed discrepancy (reconciliation
+warning); subtotal preservation; normal receipts; manual entry; publication
+gating; malformed promotion entries skipped. `tests/adjustmentResolution.test.jsx`
+(7 tests): resolution workflow semantics. Suite total: **335 tests / 34
+files, all PASS; lint clean; build succeeds.** Production Edge Function
+deployment remains pending owner approval.

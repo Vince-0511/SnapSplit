@@ -59,10 +59,22 @@ export function toEditableDraft(extractionDraft) {
   return {
     ...extractionDraft,
     merchantName: extractionDraft.merchantName ?? '',
+    // AI drafts preserve the extracted subtotal (undefined = manual mode —
+    // the extracted amount is authoritative until the leader overrides it).
+    // BUG-004: preserve structured unresolved adjustments through draft
+    // conversion — they gate publication until the leader resolves them.
+    unresolvedAdjustments: (extractionDraft.unresolvedAdjustments ?? []).map(
+      (adj) => ({ ...adj }),
+    ),
     items: extractionDraft.items.map((item) => ({
       ...item,
       id: newItemId(),
       unitPriceDerived: false, // extracted values are never 'derived'
+      // BUG-004/9A: items with an Edge-Function-folded item-level discount
+      // have an authoritative NET line total — they start in override mode
+      // (never auto-recalculated). Normal AI items get auto mode, matching
+      // manual-entry items; the leader can still override via the chip.
+      lineTotalAuto: item.itemLevelDiscountSen === undefined,
     })),
   }
 }
@@ -306,9 +318,20 @@ export function validateDraft(draft) {
   //   4. everything holds → READY
   let status
   const hasUnknownAmounts = FIELD_LABELS.some(([key]) => draft[key] === null)
+  // BUG-004: unresolved promotion adjustments always block READY — even when
+  // the remaining amounts happen to reconcile. The leader must resolve each
+  // one (associate, classify as bill-level discount, confirm included, or
+  // leave as an explicit manual adjustment).
+  const hasUnresolvedAdjustments = Array.isArray(draft.unresolvedAdjustments) &&
+    draft.unresolvedAdjustments.some((a) => a && a.resolved === false)
+  // BUG-004: unresolved adjustments take PRECEDENCE over all other statuses —
+  // even when the remaining amounts happen to reconcile, publication is
+  // blocked until the leader resolves each one.
   if (meaningfulItems.length === 0) {
     // Empty draft / all placeholders: resolvable by adding items.
     status = 'INCOMPLETE'
+  } else if (hasUnresolvedAdjustments) {
+    status = 'UNRESOLVED_ADJUSTMENTS'
   } else if (!currencyValid || !merchantValid || !itemCountValid || partsInvalid ||
       (meaningfulItems.length > 100) ||
       Object.keys(itemErrors).length > 0 ||
@@ -328,7 +351,7 @@ export function validateDraft(draft) {
     status = 'READY'
   }
 
-    return { status, itemErrors, warnings, subtotalDiffSen, totalDiffSen, calculatedTotalSen }
+    return { status, itemErrors, warnings, subtotalDiffSen, totalDiffSen, calculatedTotalSen, unresolvedAdjustments: draft.unresolvedAdjustments ?? [] }
 }
 
 export function toPublicationPayload(draft) {
