@@ -1794,3 +1794,72 @@ the single `.env.local` publishable-key detection classified as expected.
 __ilmu_status=$?
 if [ "$__ilmu_status" -eq 0 ]; then pwd -P > '/var/folders/jy/_7fvh7416bjdsp8rc6cg9rpr0000gn/T/ilmu-d0e062df-9cda-4a75-873d-4de7253934ad-cwd'; fi
 exit "$__ilmu_status"
+
+## 39. Phase 9A (BUG-004) — intelligent receipt discount classification (ACCEPTED, 16/16)
+
+### Reported issue
+
+A Starbucks receipt with item-level promotions printed as negative lines
+(`MSRBEV30%OFF −RM5.55`, `MSR SUM3 FRAP V-9 −RM10.50`) extracted as four
+claimable items instead of two — negative promotional amounts became items
+and required manual fix-up before publication.
+
+### Root cause
+
+The extraction prompt classified only positive receipt-level discounts into
+`discountSen`; negative printed lines had no rule and fell through as items,
+while `validateIntegerSen` rejected their negative values as INVALID without
+a promotion-specific warning.
+
+### Resolution (three-layer, frontend + Edge Function only)
+
+1. **Prompt**: promotion lines are never items. Clearly item-attached
+   promotions fold into that product's `lineTotalSen` (original
+   `unitPriceSen` preserved); clearly bill-level promotions go to
+   `discountSen` (positive magnitude); uncertain associations are never
+   guessed — leader-resolution warnings instead. Payment/change lines
+   always excluded.
+2. **Validation (primary boundary)**: negative amounts in model output are
+   NEVER auto-classified — a promotion-like name alone is insufficient
+   evidence of bill-level scope. Every negative line becomes an UNRESOLVED
+   adjustment: excluded from items, with an actionable warning naming the
+   likely type; `discountSen` keeps only model-classified bill-level
+   values. Normalization is idempotent (no negative lines in normalized
+   drafts). Payment/change lines excluded by name.
+3. **Editor**: informational discount visibility per item ("Item-level
+   discount — original X · discount Y · discounted line Z · saved Y"),
+   labelled "Line-price adjustment" when the association isn't
+   name-confirmed. Authoritative discounted line totals preserved; unknown
+   vs zero contract unchanged (null blocks publication until resolved).
+
+### Owner acceptance — 16/16 PASS
+
+Including: initial acceptance-review issues resolved (input synchronization
+for derived values; promotion lines never auto-classified as bill-level
+discounts without sufficient evidence; unresolved adjustments block
+publication even when remaining values reconcile; no duplicate deductions;
+idempotent normalization), service charge resolved by explicitly confirming
+the correct amount, and end-to-end verification through the calculation and
+locking workflow.
+
+### Sandbox verification — AI extraction + bill locking (executed)
+
+Synthetic sanitized Starbucks receipt scanned live via the sandbox Edge
+Function → normalized JSON: 2 claimable items (Cocoa Mocha 1850/1295,
+Apricot & Peach 1950/900), subtotal 2195 sen, tax 132 sen, rounding −2 sen,
+total 2325 sen — exactly as expected. The published receipt was claimed by
+two participants and locked through the authoritative workflow: final
+shares **1372 sen (leader) and 953 sen (member)**, combined **2325 sen** —
+zero financial discrepancy. Sandbox only; production Edge Function
+unchanged.
+
+### Automated coverage
+
+`tests/scanReceiptDiscount.test.js` (19 tests): receipt without discounts,
+single/multiple bill-level discounts, item-level fold, mixed scenarios,
+signed rounding, refund/void as unresolved, unknown negatives, printed
+subtotal before/after discount, payment/change exclusion, idempotency,
+existing-discount preservation, unresolved-bypass prevention, manual-path
+sanity. Suite total: **299 tests / 30 files, all PASS; lint clean; build
+succeeds.** Production deployment of the updated Edge Function remains
+pending owner approval.

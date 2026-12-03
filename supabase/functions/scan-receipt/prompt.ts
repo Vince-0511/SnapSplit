@@ -38,8 +38,15 @@ FIELD RULES:
 4. Preserve item names exactly as printed (trimmed of excess whitespace).
 5. quantity = units purchased. If the printed quantity is fractional (e.g. "0.5 kg"), set quantity to null AND add a warning explaining the fractional quantity.
 6. unitPriceSen = per-unit printed price; lineTotalSen = the printed line amount. Keep repeated item lines as separate items — do not merge them.
-7. Classify SST/GST/service tax into taxSen; "Service Charge"/"Service 10%" into serviceChargeSen; "Discount"/"Promotion"/"Less" into discountSen (positive number — the app subtracts it); cent-level rounding into roundingAdjustmentSen (positive or negative as printed; null if not shown).
+7. Classify SST/GST/service tax into taxSen; "Service Charge"/"Service 10%" into serviceChargeSen; cent-level rounding into roundingAdjustmentSen (positive or negative as printed; null if not shown).
 8. Do NOT treat subtotal, tax, service charge, discount, cash tendered, change, rounding or payment info as item lines.
+8a. PROMOTION AND DISCOUNT LINES: a printed line whose amount is NEGATIVE, or whose name clearly marks it as a promotion/discount/coupon/offer (e.g. "30% OFF", "PROMO", "LESS", "VOUCHER"), is NOT a purchasable item — never emit it in "items".
+8b. Determine its scope:
+    - ITEM-LEVEL: the promotion clearly modifies ONE adjacent product (same name stem, printed directly under/next to that product, e.g. "Duo Cocoa Mocha RM18.50" followed by "MSRBEV30%OFF -RM5.55"). Fold it into that product's lineTotalSen (subtract the positive magnitude — 1850 − 555 = 1295) and KEEP the product's original unitPriceSen unchanged. Do NOT add it to discountSen. Preserve the original printed values in a warning, e.g. "Item 'Duo Cocoa Mocha': promotion 'MSRBEV30%OFF' (−RM5.55) folded into line total (RM18.50 → RM12.95)".
+    - BILL-LEVEL: the promotion clearly applies to the whole receipt (standalone discount block, member discount, total discount line). Add its positive magnitude to discountSen (the app subtracts it).
+    - UNCERTAIN: if the association is ambiguous (no clear adjacent product, multiple candidates, or an unexplained negative amount), do NOT guess and do NOT silently drop it: keep the product line at its PRINTED (undiscounted) total, add the promotion's positive magnitude to discountSen ONLY if it is clearly a whole-receipt amount — otherwise exclude it from "items" and add a warning: "Promotion line '<name>' (−RM<amount>) could not be matched to a product or confirmed as a bill-level discount — leader must resolve this manually." Refunds and voided items follow the same rule.
+8c. NEVER emit a negative lineTotalSen or unitPriceSen in "items". Never fold the same promotion twice (once into a product and once into discountSen).
+8d. Payment lines (cash tendered, change, card, wallet) are always excluded — never items, never adjustments.
 9. EXCLUDE personal and payment information: do not include card numbers, bank details, phone numbers, member IDs, staff names, or table numbers anywhere in the output.
 10. If the receipt is not in Malaysian Ringgit, set currency to the printed code (e.g. "SGD") — never relabel a foreign currency as MYR.
 11. Add warnings for: unreadable regions, ambiguous columns, fractional quantities, duplicate-looking lines, cut-off totals.

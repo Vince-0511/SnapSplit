@@ -128,10 +128,12 @@ deadline; revisit after submission.
   scanning limited to synthetic/sanitized receipts; unrestricted real-receipt
   scanning is an outstanding post-hackathon item requiring informed consent
   and a re-review of the live terms.
-- ~~9B.3 targeted fixes~~ **IMPLEMENTED, owner-accepted locally (24/24);
-  awaiting production regression** — BUG-001 partial-claim estimates fixed
-  (full-subtotal basis), UX-001 leader tax/SC rate controls added,
-  BUG-002/003 owner-review corrections (largest-remainder at full
-  allocation; accessible manual-override action).
-  `docs/TESTING.md` §36. Real-user beta testing remains active per
-  `docs/BETA_TESTING.md` / `docs/BETA_RESULTS.md`.
+- ~~9B.3 targeted fixes~~ **COMPLETE** — BUG-001 partial-claim estimates
+  fixed, UX-001 leader tax/SC rate controls added, BUG-002/003
+  owner-review corrections, production regression 12/12 (§37).
+- ~~BUG-004: intelligent receipt discount classification~~ **IMPLEMENTED,
+  owner-accepted (16/16); awaiting production Edge Function deployment** —
+  item-level promotions folded into authoritative discounted line totals
+  (original unit prices preserved), bill-level promotions into
+  `discountSen`, uncertain negative adjustments require leader resolution;
+  sandbox-verified end-to-end (§39).

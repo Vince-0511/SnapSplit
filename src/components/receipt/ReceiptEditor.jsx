@@ -406,6 +406,26 @@ function ItemRow({ item, errors, onChange, onRemove, canRemove }) {
           {errors?.lineTotalSen && <p role="alert" className="text-xs text-error">{errors.lineTotalSen}</p>}
         </div>
       </div>
+      {(() => {
+        // Phase 9A (BUG-004): item-level discount visibility — informational
+        // only; the discounted line total remains authoritative and no
+        // additional deduction occurs. Labelled as a line-price adjustment
+        // unless the name confirms a promotion (then "item-level discount").
+        const { quantity, unitPriceSen, name } = item
+        if (quantity === null || unitPriceSen === null || item.lineTotalSen === null) return null
+        const original = quantity * unitPriceSen
+        if (!Number.isSafeInteger(original) || original === item.lineTotalSen) return null
+        const isPromo = /PROMO|OFF|LESS|VOUCHER|DISCOUNT|REWARD|COUPON/i.test(item.name)
+        const savings = original - item.lineTotalSen
+        return (
+          <p className="mt-1 text-[11px] text-ink-secondary">
+            {isPromo ? 'Item-level discount' : 'Line-price adjustment'} — original{' '}
+            {formatMYR(original)} · discount {formatMYR(savings)} · discounted
+            line <span className="font-semibold">{formatMYR(item.lineTotalSen)}</span>
+            {savings > 0 && <> · saved {formatMYR(savings)}</>}
+          </p>
+        )
+      })()}
     </div>
   )
 }

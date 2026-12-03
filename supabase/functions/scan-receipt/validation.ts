@@ -266,6 +266,20 @@ export function validateGeminiOutput(parsed: unknown): { ok: true; draft: Receip
 
   const items: ReceiptItemDraft[] = []
   let droppedLines = 0
+  // Phase 9A (BUG-004): promotion-line normalization. Negative amounts in the
+  // model output are promotion/void candidates and are NEVER automatically
+  // classified as bill-level discounts: a promotion-like name alone is not
+  // sufficient evidence of bill-level scope (the association may be
+  // item-level or unknown). Every negative line becomes an UNRESOLVED
+  // adjustment: excluded from items, with an actionable warning naming the
+  // likely type and requiring explicit leader resolution before publication
+  // (the leader enters the discount amount or adjusts the affected item's
+  // line total). Normalization is idempotent — already-normalized drafts
+  // contain no negative lines. discountSen keeps only what the model itself
+  // classified as bill-level; unresolved adjustments block publication via
+  // the leader's review even when remaining values reconcile.
+  const PROMOTION_NAME_RE = /(PROMO|\bOFF\b|LESS|VOUCHER|DISCOUNT|REWARD|VOID|REFUND|COUPON)/i
+  let unresolvedLines = 0
   for (const entry of rawItems.slice(0, MAX_ITEM_LINES)) {
     if (typeof entry !== 'object' || entry === null) {
       droppedLines += 1
@@ -275,6 +289,32 @@ export function validateGeminiOutput(parsed: unknown): { ok: true; draft: Receip
     const name = sanitizeItemName(e.name)
     if (name === null) {
       droppedLines += 1 // never discard silently — count and warn
+      continue
+    }
+
+    // Payment/change lines (name-marked, no quantity) are never items.
+    if (/^(CASH|CHANGE|TENDER|CARD|VISA|MASTERCARD|AMEX|WALLET|QR PAY|CREDIT|DEBIT)\b/i.test(name) &&
+        (e.quantity === undefined || e.quantity === null)) {
+      warnings.push(`Payment line "${name}" excluded from claimable items.`)
+      continue
+    }
+
+    // Negative line/amount → promotion candidate (never an item).
+    const rawLine = e.lineTotalSen
+    const rawUnit = e.unitPriceSen
+    const negativeLine = typeof rawLine === 'number' && rawLine < 0
+    const negativeUnit = typeof rawUnit === 'number' && rawUnit < 0
+    if (negativeLine || negativeUnit) {
+      const magnitude = Math.abs(
+        typeof rawLine === 'number' && rawLine < 0 ? rawLine : (rawUnit as number),
+      )
+      unresolvedLines += 1
+      const likelyType = PROMOTION_NAME_RE.test(name)
+        ? 'likely a promotion or discount — if item-level, adjust the affected product line total; if bill-level, enter it in the discount field'
+        : 'unclassified — confirm whether it is a product adjustment or a bill-level discount'
+      warnings.push(
+        `Unresolved adjustment "${name}" (−RM${(magnitude / 100).toFixed(2)}), ${likelyType}. Resolve manually before publishing.`,
+      )
       continue
     }
 
@@ -326,6 +366,12 @@ export function validateGeminiOutput(parsed: unknown): { ok: true; draft: Receip
     warnings.push('No readable items were found on this receipt — please enter them manually.')
   }
 
+  if (unresolvedLines > 0) {
+    warnings.push(
+      `${unresolvedLines} unresolved adjustment line(s) excluded from claimable items — resolve each manually (discount field or item line totals) before publishing.`,
+    )
+  }
+
   return {
     ok: true,
     draft: {
@@ -335,6 +381,9 @@ export function validateGeminiOutput(parsed: unknown): { ok: true; draft: Receip
       subtotalSen,
       taxSen,
       serviceChargeSen,
+      // Phase 9A (BUG-004): discountSen keeps ONLY what the model itself
+      // classified as bill-level. Negative lines never auto-contribute —
+      // their resolution is the leader's explicit action.
       discountSen,
       roundingAdjustmentSen,
       totalSen,
@@ -382,7 +431,8 @@ export function reconcile(draft: ReceiptDraft): ReconciliationResult {
   }
 
   if (draft.subtotalSen !== null && draft.items.length > 0) {
-    const itemsAllKnown = draft.items.every((i) => i.lineTotalSen !== null)
+
+  const itemsAllKnown = draft.items.every((i) => i.lineTotalSen !== null)
     if (itemsAllKnown) {
       const itemSum = draft.items.reduce((acc, i) => acc + (i.lineTotalSen ?? 0), 0)
       if (Number.isSafeInteger(itemSum)) {
