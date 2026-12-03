@@ -1922,3 +1922,37 @@ gating; malformed promotion entries skipped. `tests/adjustmentResolution.test.js
 (7 tests): resolution workflow semantics. Suite total: **335 tests / 34
 files, all PASS; lint clean; build succeeds.** Production Edge Function
 deployment remains pending owner approval.
+
+
+## 41. BUG-004.1/2 — production Edge Function deployment (v6, deployed)
+
+**Deployed:** scan-receipt version 6 (previous v5, pre-BUG-004) to production
+`idezeyakohljkardjyzwx` — source verified byte-identical to commit `ad6132c`
+(download-and-diff parity). Rollback: redeploy from a `8d5ca91` checkout.
+Pre-deploy verification: HEAD == ad6132c, clean tree, prod ref API-verified,
+Vercel bundle references the same ref, secrets digests unchanged
+(ALLOWED_ORIGINS/GEMINI_*), sandbox untouched (v12).
+
+### Owner production acceptance — 10/10 PASS (December 3, 2026)
+
+The owner executed all runtime checks from a real browser against production
+v6, and **all ten checks passed**: (1) production website and room
+creation/joining, (2) normal AI receipt scanning, (3) missing line-total and
+unit-price handling, (4) promotion resolution and manual correction, (5)
+original price and extracted subtotal preservation, (6) unresolved-adjustment
+publication gating, (7) Starbucks reconciliation to 2325 sen, (8) receipt
+publication and item claiming, (9) locked shares totaling 2325 sen, (10)
+manual receipt entry and simulated settlement.
+
+**Owner browser runtime testing succeeded despite the CLI-reported DNS
+observation** — the hostname discrepancy remains unconfirmed as a genuine
+DNS issue (likely a local-resolver artifact) and is NOT treated as grounds
+for a support ticket. Should production connection errors ever appear in
+real use, revisit the observation in §38/§31 first.
+
+**BUG-004, BUG-004.1 and BUG-004.2 are resolved and production accepted.**
+Documented limitations remain: Gemini extraction is nondeterministic;
+promotion capture may be incomplete; leader review and manual correction
+remain necessary; unresolved-adjustment publication gating is frontend
+enforcement; controlled beta privacy restrictions (synthetic/redacted
+receipts for AI scanning) are unchanged.

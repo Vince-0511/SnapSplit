@@ -132,8 +132,8 @@ deadline; revisit after submission.
   fixed, UX-001 leader tax/SC rate controls added, BUG-002/003
   owner-review corrections, production regression 12/12 (§37).
 - ~~BUG-004: intelligent receipt discount classification~~ **COMPLETE —
-  owner sandbox acceptance 12/12 (structured promotion contract); awaiting
-  production Edge Function deployment** — three-layer discount
+  owner sandbox acceptance 12/12, production acceptance 10/10 (structured
+  promotion contract); Edge Function v6 deployed** — three-layer discount
   classification plus the structured promotion extraction contract
   (`promotions` array; Gemini association nondeterminism handled via
   structured capture), leader resolution workflow, publication gating.

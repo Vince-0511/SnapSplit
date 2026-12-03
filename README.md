@@ -32,7 +32,8 @@ All core functionality is deployed and owner-accepted:
   discount field, ambiguous negative adjustments always require leader
   resolution before publication, and every visible promotion is captured in
   a structured promotions array that survives AI association variability
-  (leader review is always required for uncertain promotions).
+  (leader review is always required for uncertain promotions). Accepted on
+  production (10/10).
 - Individual, quantity and shared item allocations with live sync, and
   proportional pre-lock estimates based on each participant's currently
   claimed share of the full receipt.
