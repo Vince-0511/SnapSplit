@@ -117,6 +117,10 @@ deadline; revisit after submission.
 - ~~9B.1: beta testing preparation~~ **COMPLETE** — plan, team
   responsibilities and results template prepared
   (docs/BETA_TESTING.md, docs/TEAM_TASKS.md, docs/BETA_RESULTS.md).
+- ~~9B.2.5: pre-publication security audit~~ **COMPLETE — SAFE TO MAKE
+  PUBLIC** (Gitleaks 8.30.1 history + working-tree scans clean;
+  docs/TESTING.md §38; docs/PRIVACY_REVIEW.md). Local review artifacts
+  gitignored.
 - ~~9B.2: Privacy and Data-Handling Review~~ **COMPLETE — APPROVED FOR
   RESTRICTED CONTROLLED BETA TESTING.** Gemini tier confirmed **FREE**
   (owner, December 2, 2026); findings in `docs/PRIVACY_REVIEW.md`; participant

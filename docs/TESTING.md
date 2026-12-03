@@ -1735,3 +1735,62 @@ manual override/restore, AI preservation, out-of-range rates, confirmation
 invalidation). Suite total: **279 tests / 29 files, all PASS; lint clean;
 build succeeds.** Owner browser verification (24/24) is the authoritative
 interface check; the automated tests run in jsdom component/hook level.
+
+
+## 37. Phase 9B.3 production regression (owner-executed, 12/12 PASS)
+
+Confirmed against `https://snap-split-my.vercel.app` after the `7c26f2f`
+deployment: **12/12 PASS, 0 failed, 0 blocked, no observations.** Original
+partial-claim regression reproduces RM 37.80; the synthetic RM 116 receipt
+partial-claim regression shows RM 41.37 (matching the §36 evidence).
+BUG-001, BUG-002, BUG-003 and UX-001 all accepted on production. Real-user
+beta testing remains active (December 3–5, 2026).
+
+## 38. Pre-publication security audit (Phase 9B final checkpoint)
+
+### Gitleaks scan (v8.30.1, installed via Homebrew for this audit)
+
+- **Git history scan** (`gitleaks git --redact`): 21 commits, ~1.14 MB
+  scanned — **no leaks found**.
+- **Working-tree scan** (`gitleaks dir --redact`, includes untracked files):
+  2.45 MB scanned — **1 finding**: `.env.local` contains the Supabase
+  **publishable** key (detected by the generic-api-key rule). Classified as
+  a false positive for publication purposes: the file is gitignored and
+  untracked, the value is the intentionally public publishable key (verified
+  — no `sb_secret_` values anywhere in the file), and it will never be part
+  of the public repository. No secret-shaped values were printed during the
+  audit (redacted mode).
+- **Remote reference verification**: local `main` and `origin/main` both at
+  the checkpoint commit; no other branches or tags exist.
+
+### Synthetic fixture access assessment
+
+The room codes and fixture UUIDs documented in this file (`RZE3VY`, `MTFMPT`,
+`QBJTMG` and the 8B/8C room UUIDs) were checked read-only against the
+production REST API: unauthenticated queries for those rooms return empty
+results — **row-level security hides their existence from outsiders**, so the
+documented identifiers leak no information. `join_room` with a valid code is
+the app's designed join mechanism; all documented rooms are completed
+synthetic smoke fixtures whose ledgers are finalized, and joining one exposes
+no financial data. Recommendation: the synthetic fixtures remain retained
+pending the separately authorized cleanup recorded in the backlog.
+
+### Repository housekeeping
+
+`.gitignore` gained narrowly scoped rules for the eight local review
+artifacts (`snapsplit-migrations-review.sql`, `snapsplit-phase4a-review.txt`,
+`snapsplit-phase4d-review*.txt`, `snapsplit-phase4d-final-review.txt`,
+`snapsplit-tests-review.sql`). All eight verified ignored; no legitimate
+project files excluded. The artifacts remain on local disk, untracked.
+
+### Public repository readiness
+
+**SAFE TO MAKE PUBLIC** — no P0 findings. See `docs/PRIVACY_REVIEW.md` for
+the full audit evidence (tracked-file scan, complete 441-blob history sweep,
+environment config, security architecture, documentation privacy review).
+Gitleaks supplements that audit: history and working tree both clean, with
+the single `.env.local` publishable-key detection classified as expected.
+
+__ilmu_status=$?
+if [ "$__ilmu_status" -eq 0 ]; then pwd -P > '/var/folders/jy/_7fvh7416bjdsp8rc6cg9rpr0000gn/T/ilmu-d0e062df-9cda-4a75-873d-4de7253934ad-cwd'; fi
+exit "$__ilmu_status"

@@ -25,6 +25,13 @@ supabase/.temp
 # Vercel
 .vercel
 
+# Local review artifacts (Phase 9B.1 audit) — never publish
+/snapsplit-migrations-review.sql
+/snapsplit-phase4a-review.txt
+/snapsplit-phase4d-review*.txt
+/snapsplit-phase4d-final-review.txt
+/snapsplit-tests-review.sql
+
 # Private images (receipts, DuitNow QR, payment proofs) used for local testing
 *.receipt.*
 *.qr.*
