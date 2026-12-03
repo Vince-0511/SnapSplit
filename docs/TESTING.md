@@ -1644,3 +1644,94 @@ and 9A auto-calculation features work; AI scanning derives missing unit
 prices while preserving existing values; publication → claiming → locking
 preserves exact receipt totals. **Zero failed or blocked checks.** The
 project enters feature freeze from this baseline (`8d5ca91`).
+
+
+## 36. Phase 9B.3 — partial-claim estimates + receipt charge controls (ACCEPTED, 24/24)
+
+### BUG-001 — incorrect estimated adjustments during partial claiming
+
+**Reported:** a participant claiming part of a receipt saw food RM 35.66 but
+allocated tax RM 8.66 (expected ≈ RM 2.14 for a 6% tax).
+
+**Confirmed root cause:** `SplitPage`'s pre-lock `adjustmentBreakdown`
+allocated the ENTIRE receipt adjustments proportionally over the CURRENTLY
+CLAIMED food only. Partial claims concentrated the full receipt tax onto the
+claimed portion. **Final locked amounts were never affected** — the
+authoritative server `lock_bill` always allocates over the full subtotal with
+largest-remainder.
+
+**Fix (frontend estimate only):** allocation basis switched to the FULL
+receipt subtotal. Partial allocation: nearest-sen per participant, with
+adjustments attributable to unclaimed items left unallocated. Full
+allocation: deterministic floor + largest-remainder with participant-ID
+tie-break — the exact lock_bill-compatible algorithm, so the preview
+reconciles exactly to the receipt total and matches locked values. Locked
+bills continue to display persisted server values. Full-allocation detection
+uses allocated UNITS (allocationProgress.isFullyAllocated), not claimed-food
+sum equality — zero-priced unclaimed items keep the receipt in partial mode
+(locked by test).
+
+### UX-001 — leader-controlled tax and service charge rates
+
+`RateChargeControl` component added to the Receipt tab financial-adjustments
+section (leader-only; members see read-only values): percentage slider (tax
+0–10%, service charge 0–20%, 0.5% steps — display ranges only, never
+clamping stored values), presets (tax 0/6/8%, service 0/5/10%), a precise
+editable percentage input (accepts e.g. 6.25%, independent of slider steps),
+and the RM amount field. Percentage-based charges compute
+`round(subtotal × bp / 10000)` — **nearest-sen** (owner review correction:
+RM 35.66 × 6% = 2.14, × 10% = 3.57, RM 99.99 × 6% = 6.00). Modes are
+independent per charge; auto amounts show an accessible "Enter manually"
+action; manual amounts show a "use X% rate" restore chip. Manual-entry
+receipts default 0% both charges; subtotal edits refresh auto-mode charges.
+AI-scanned receipts keep extracted amounts, default to manual mode, and show
+inferred effective percentages clearly labelled as not confirmed restaurant
+rates. Unknown amounts stay unknown. Rate state is receipt-draft UI state
+only (basis points) — no schema or RPC changes.
+
+### BUG-002/BUG-003 — receipt charge control safeguards (owner review round)
+
+- BUG-002: fully-allocated preview did not reconcile exactly (nearest-sen
+  per participant doesn't guarantee sum = total). Fixed: full allocation
+  switches to the authoritative-compatible largest-remainder pass; locked by
+  the RM 10.01 three-participant regression test below.
+- BUG-003: no accessible action to leave auto mode for a manually entered
+  amount. Fixed: "Enter manually" button next to auto-mode amounts
+  (aria-labelled), preserving rate independence.
+
+### Owner acceptance — 24/24 PASS (0 failed, 0 observations)
+
+Receipt controls 9/9 · AI scanning 4/4 · Split calculation 6/6 · permissions
+and interface 5/5. Confirmed: leader sliders, precise inputs and presets,
+independent auto/manual modes, nearest-sen calculation, AI-extracted amounts
+preserved, correct partial-claim estimates, exact largest-remainder
+reconciliation at full allocation, locked amounts matching the preview,
+existing safeguards preserved, mobile usability.
+
+### Financial regression evidence (synthetic receipts — distinct from the
+original beta receipt, which had RM 0.00 service charge)
+
+**Synthetic receipt A** (partial + full claim): subtotal RM 100.00, tax RM
+6.00 (6%), service charge RM 10.00 (10%), total RM 116.00.
+- Participant A: food 35.66 → tax 2.14, service 3.57, final **41.37**.
+- Participant B: food 64.34 → tax 3.86, service 6.43, final **74.63**.
+- Combined: RM 116.00 — discrepancy RM 0.00.
+
+**Synthetic receipt B** (largest-remainder edge): subtotal RM 10.00, tax RM
+0.01, three participants with food 3.34/3.33/3.33. Fully allocated preview:
+tax 1/0/0 (largest fractional residue to p1) — shares sum to **RM 10.01
+exactly**.
+
+### Automated coverage
+
+`tests/partialClaimEstimates.test.jsx` (23 tests): partial-claim estimates
+on the full-subtotal basis, unallocated residue, estimate stability under
+unrelated claims, claim/release, shared dishes and quantities, independent
+component allocation, discounts and signed rounding, zero-subtotal safety,
+full-allocation exact reconciliation, RM 10.01 largest-remainder case,
+partial-vs-full mode switch, zero-priced unclaimed item edge case, and
+rate-control state semantics (defaults, sliders, presets, precise input,
+manual override/restore, AI preservation, out-of-range rates, confirmation
+invalidation). Suite total: **279 tests / 29 files, all PASS; lint clean;
+build succeeds.** Owner browser verification (24/24) is the authoritative
+interface check; the automated tests run in jsdom component/hook level.

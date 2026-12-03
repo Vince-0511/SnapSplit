@@ -144,17 +144,53 @@ function SplitPage() {
     return result
   }, [receipt, itemState])
 
+  const allocationProgress = useMemo(() => {
+    const items = receipt?.items ?? []
+    let fullyAllocated = 0
+    let totalUnits = 0
+    let allocatedUnits = 0
+    for (const item of items) {
+      totalUnits += item.quantity
+      const claims = itemState[item.id]?.claims ?? []
+      const wholeClaimed = claims.filter((c) => !c.isShared)
+        .reduce((sum, c) => sum + c.portionQuantity, 0)
+      const sharedUnits = portions.filter(
+        (p) => p.receipt_item_id === item.id && p.is_shared,
+      ).reduce((sum, p) => sum + p.quantity, 0)
+      allocatedUnits += wholeClaimed + sharedUnits
+      if (wholeClaimed + sharedUnits >= item.quantity) fullyAllocated += 1
+    }
+    return {
+      fullyAllocated, totalItems: items.length, totalUnits, allocatedUnits,
+      isFullyAllocated: totalUnits > 0 && allocatedUnits >= totalUnits,
+      isPartiallyAllocated: allocatedUnits > 0 && allocatedUnits < totalUnits,
+    }
+  }, [receipt, itemState, portions])
+
   const adjustmentBreakdown = useMemo(() => {
-    const totalFood = Object.values(foodSubtotals).reduce((s, f) => s + f.sen, 0)
     const result = {}
     for (const pid of Object.keys(foodSubtotals)) {
       result[pid] = { tax: 0, service: 0, discount: 0, rounding: 0, total: 0, finalShare: 0 }
     }
-    if (!receipt || totalFood === 0) return result
+    // Phase 9B.3 (BUG-001 fix): allocate adjustments proportionally against
+    // the FULL receipt subtotal — the same basis lock_bill uses at lock time —
+    // not against the currently claimed food. Claiming part of the receipt
+    // therefore shows a realistic estimate immediately (claimed food share ×
+    // full-receipt adjustment), and the remaining adjustments stay attributable
+    // to unclaimed items until those are claimed.
+    const fullSubtotal = receipt?.subtotalSen ?? 0
+    if (!receipt || fullSubtotal === 0) return result
 
-    // Allocate one adjustment component proportionally to food subtotal using
-    // floor + largest-remainder (participant-ID ascending tie-break) — this
-    // must match the lock_bill server algorithm exactly.
+    const fullyAllocated = allocationProgress.isFullyAllocated
+
+    // Allocate one adjustment component proportionally to the FULL receipt
+    // subtotal (the same basis lock_bill uses):
+    //  - Partial allocation (BUG-001 fix): nearest-sen per participant; the
+    //    residue belongs to unclaimed food and is NOT distributed.
+    //  - Full allocation: deterministic floor + largest-remainder with
+    //    participant-ID tie-break — the exact lock_bill-compatible algorithm,
+    //    so the preview reconciles exactly to the receipt total and matches
+    //    the authoritative locked values.
     const allocate = (amount) => {
       const pids = Object.keys(foodSubtotals).sort()
       const shares = {}
@@ -162,23 +198,28 @@ function SplitPage() {
       const fracs = []
       for (const pid of pids) {
         const food = foodSubtotals[pid].sen
-        const exact = (amount * food) / totalFood
-        const base = Math.floor(exact)
-        shares[pid] = base
-        fracs.push({ pid, frac: exact - base })
-        allocated += base
+        const exact = (amount * food) / fullSubtotal
+        if (fullyAllocated) {
+          shares[pid] = Math.floor(exact)
+          fracs.push({ pid, frac: exact - shares[pid] })
+          allocated += shares[pid]
+        } else {
+          shares[pid] = Math.round(exact)
+        }
       }
-      let leftover = amount - allocated
-      fracs.sort((a, b) => b.frac - a.frac || (a.pid < b.pid ? -1 : a.pid > b.pid ? 1 : 0))
-      for (const { pid } of fracs) {
-        if (leftover <= 0) break
-        shares[pid] += 1
-        leftover -= 1
-      }
-      for (const pid of pids) {
-        if (leftover <= 0) break
-        shares[pid] += 1
-        leftover -= 1
+      if (fullyAllocated) {
+        let leftover = amount - allocated
+        fracs.sort((a, b) => b.frac - a.frac || (a.pid < b.pid ? -1 : a.pid > b.pid ? 1 : 0))
+        for (const { pid } of fracs) {
+          if (leftover <= 0) break
+          shares[pid] += 1
+          leftover -= 1
+        }
+        for (const pid of pids) {
+          if (leftover <= 0) break
+          shares[pid] += 1
+          leftover -= 1
+        }
       }
       return shares
     }
@@ -203,32 +244,21 @@ function SplitPage() {
       result[pid].finalShare = foodSubtotals[pid].sen + result[pid].total
     }
     return result
-  }, [foodSubtotals, receipt])
+  }, [foodSubtotals, receipt, allocationProgress.isFullyAllocated])
 
-  const allocationProgress = useMemo(() => {
-    const items = receipt?.items ?? []
-    let fullyAllocated = 0
-    let totalUnits = 0
-    let allocatedUnits = 0
-    for (const item of items) {
-      totalUnits += item.quantity
-      const claims = itemState[item.id]?.claims ?? []
-      const wholeClaimed = claims.filter((c) => !c.isShared)
-        .reduce((sum, c) => sum + c.portionQuantity, 0)
-      const sharedUnits = portions.filter(
-        (p) => p.receipt_item_id === item.id && p.is_shared,
-      ).reduce((sum, p) => sum + p.quantity, 0)
-      allocatedUnits += wholeClaimed + sharedUnits
-      if (wholeClaimed + sharedUnits >= item.quantity) fullyAllocated += 1
-    }
-    return {
-      fullyAllocated, totalItems: items.length, totalUnits, allocatedUnits,
-      isFullyAllocated: totalUnits > 0 && allocatedUnits >= totalUnits,
-      isPartiallyAllocated: allocatedUnits > 0 && allocatedUnits < totalUnits,
-    }
-  }, [receipt, itemState, portions])
+
 
   const mySubtotalSen = foodSubtotals[me?.id ?? '']?.sen ?? 0
+  // Phase 9B.3: inferred effective percentages of the receipt-level charges
+  // (display-only, clearly not confirmed statutory rates).
+  const effectivePercent = (amountSen) => {
+    const subtotal = receipt?.subtotalSen ?? 0
+    if (subtotal <= 0 || amountSen === null || amountSen === undefined) return null
+    const pct = (amountSen * 100) / subtotal
+    return (pct % 1 === 0 ? pct.toFixed(0) : pct.toFixed(1)) + '%'
+  }
+  const effectiveTaxPercent = effectivePercent(receipt?.taxSen)
+  const effectiveServicePercent = effectivePercent(receipt?.serviceChargeSen)
   const myAdj = adjustmentBreakdown[me?.id ?? ''] ?? { tax: 0, service: 0, discount: 0, rounding: 0, total: 0, finalShare: 0 }
   const items = receipt?.items ?? []
   const claimedItemsCount = items.filter(
@@ -386,8 +416,22 @@ function SplitPage() {
             </summary>
             <dl className="mt-1 space-y-0.5 text-sm">
               <div className="flex justify-between"><dt className="text-ink-secondary">Food subtotal</dt><dd>{formatMYR(mySubtotalSen)}</dd></div>
-              <div className="flex justify-between"><dt className="text-ink-secondary">Allocated tax</dt><dd>{formatMYR(myAdj.tax)}</dd></div>
-              <div className="flex justify-between"><dt className="text-ink-secondary">Allocated service charge</dt><dd>{formatMYR(myAdj.service)}</dd></div>
+              <div className="flex justify-between">
+                <dt className="text-ink-secondary">
+                  Allocated tax{effectiveTaxPercent !== null && (
+                    <span className="text-ink-secondary/70"> (~{effectiveTaxPercent}% of subtotal)</span>
+                  )}
+                </dt>
+                <dd>{formatMYR(myAdj.tax)}</dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-ink-secondary">
+                  Allocated service charge{effectiveServicePercent !== null && (
+                    <span className="text-ink-secondary/70"> (~{effectiveServicePercent}% of subtotal)</span>
+                  )}
+                </dt>
+                <dd>{formatMYR(myAdj.service)}</dd>
+              </div>
               <div className="flex justify-between"><dt className="text-ink-secondary">Allocated discount</dt><dd>-{formatMYR(myAdj.discount)}</dd></div>
               <div className="flex justify-between"><dt className="text-ink-secondary">Rounding</dt><dd>{formatMYR(myAdj.rounding)}</dd></div>
               <div className="flex justify-between border-t border-line pt-1 font-semibold">
@@ -395,7 +439,8 @@ function SplitPage() {
               </div>
             </dl>
             <p className="mt-1 text-xs text-ink-secondary">
-              Estimate — exact amounts calculated when the bill is locked.
+              Your estimate is based on your currently claimed items. Final
+              amounts may change due to shared items and rounding.
             </p>
           </details>
         )}
@@ -419,7 +464,8 @@ function SplitPage() {
         </div>
         {allocationProgress.isPartiallyAllocated && (
           <p className="mt-1 text-xs text-warning">
-            Some items are not fully claimed yet — estimates may shift.
+            Your estimate is based on your currently claimed items. Final
+            amounts may change due to shared items and rounding.
           </p>
         )}
       </Card>

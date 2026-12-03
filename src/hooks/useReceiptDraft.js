@@ -70,6 +70,20 @@ export function useReceiptDraft(roomId) {
     setDraft(updater)
   }, [])
 
+  /** Phase 9B.3: recompute auto-mode charges from the current subtotal
+   *  (integer sen; floor). */
+  const recomputeAutoCharges = (d) => {
+    const subtotal = d.subtotalAuto
+      ? (autoSubtotal(d.items) ?? 0)
+      : (d.subtotalSen ?? 0)
+    return {
+      ...(d.taxRateMode === 'auto'
+        ? { taxSen: Math.round((subtotal * (d.taxRateBp ?? 0)) / 10000) } : {}),
+      ...(d.serviceRateMode === 'auto'
+        ? { serviceChargeSen: Math.round((subtotal * (d.serviceRateBp ?? 0)) / 10000) } : {}),
+    }
+  }
+
   const updateMerchant = useCallback(
     (merchantName) => updateDraft((d) => ({ ...d, merchantName })),
     [updateDraft],
@@ -92,6 +106,11 @@ export function useReceiptDraft(roomId) {
       if (key === 'subtotalSen' && d.subtotalAuto) {
         return { ...d, [key]: sen, subtotalAuto: false }
       }
+      if (key === 'subtotalSen') {
+        // Manual subtotal edit updates auto-mode charges from the new amount.
+        const nextDraft = { ...d, [key]: sen }
+        return { ...nextDraft, ...recomputeAutoCharges(nextDraft) }
+      }
       return { ...d, [key]: sen }
     }),
     [updateDraft],
@@ -103,6 +122,52 @@ export function useReceiptDraft(roomId) {
       const sum = autoSubtotal(d.items)
       return { ...d, subtotalAuto: true, subtotalSen: sum }
     }),
+    [updateDraft],
+  )
+
+  // Phase 9B.3: rate-based charge helpers. `setRateCharge` computes the
+  // amount from the CURRENT subtotal in integer sen: amount = subtotal × bp
+  // / 10000 (bp = basis points; 6% = 600 → ×600/10000). Only meaningful for
+  // manual-entry drafts (AI drafts keep extracted amounts).
+  const setRateCharge = useCallback(
+    (kind, bp) => updateDraft((d) => {
+      const subtotal = d.subtotalAuto
+        ? (autoSubtotal(d.items) ?? 0)
+        : (d.subtotalSen ?? 0)
+      const amountKey = kind === 'tax' ? 'taxSen' : 'serviceChargeSen'
+      return {
+        ...d,
+        [kind === 'tax' ? 'taxRateBp' : 'serviceRateBp']: bp,
+        [kind === 'tax' ? 'taxRateMode' : 'serviceRateMode']: 'auto',
+        [amountKey]: Math.round((subtotal * bp) / 10000),
+      }
+    }),
+    [updateDraft],
+  )
+
+  const restoreRateChargeAuto = useCallback(
+    (kind) => updateDraft((d) => {
+      const bp = kind === 'tax' ? d.taxRateBp : d.serviceRateBp
+      const subtotal = d.subtotalAuto
+        ? (autoSubtotal(d.items) ?? 0)
+        : (d.subtotalSen ?? 0)
+      const amountKey = kind === 'tax' ? 'taxSen' : 'serviceChargeSen'
+      return {
+        ...d,
+        [kind === 'tax' ? 'taxRateMode' : 'serviceRateMode']: 'auto',
+        [amountKey]: Math.round((subtotal * bp) / 10000),
+      }
+    }),
+    [updateDraft],
+  )
+
+  /** Editing a charge amount manually switches that charge to manual mode. */
+  const setManualCharge = useCallback(
+    (kind, sen) => updateDraft((d) => ({
+      ...d,
+      [kind === 'tax' ? 'taxRateMode' : 'serviceRateMode']: 'manual',
+      [kind === 'tax' ? 'taxSen' : 'serviceChargeSen']: sen,
+    })),
     [updateDraft],
   )
 
@@ -199,9 +264,11 @@ export function useReceiptDraft(roomId) {
           }
           return next
         })
-        // Auto subtotal follows line totals when in auto mode.
+        // Auto subtotal follows line totals when in auto mode; auto-mode
+        // charges follow the subtotal (Phase 9B.3).
         const subtotalSen = d.subtotalAuto ? autoSubtotal(items) : d.subtotalSen
-        return { ...d, items, subtotalSen }
+        const nextDraft = { ...d, items, subtotalSen }
+        return { ...nextDraft, ...recomputeAutoCharges(nextDraft) }
       }),
     [updateDraft],
   )
@@ -220,6 +287,7 @@ export function useReceiptDraft(roomId) {
     draft, validation, confirmed,
     loadFromScan, startScan, startManualEntry,
     updateMerchant, updateAmount, updateFinancialField, restoreSubtotalAuto,
+    setRateCharge, restoreRateChargeAuto, setManualCharge,
     addItem, removeItem, updateItem,
     confirm, clearDraft,
   }

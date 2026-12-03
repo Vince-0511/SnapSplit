@@ -35,6 +35,15 @@ export function createEmptyDraft() {
     // a manual subtotal edit flips this to an explicit override. AI drafts
     // never set it, preserving AI-extracted subtotals.
     subtotalAuto: true,
+    // Phase 9B.3: percentage-based charge modes (manual-entry drafts only).
+    // Mode: 'auto' (amount = rate × subtotal) or 'manual' (explicit override).
+    // Rates are basis points for exact integer math (6% = 600 bp). AI drafts
+    // use 'manual' mode — extracted amounts are the source of truth, and the
+    // UI shows their effective percentages as inferred, not confirmed rates.
+    taxRateMode: 'manual',
+    taxRateBp: 0,
+    serviceRateMode: 'manual',
+    serviceRateBp: 0,
     subtotalSen: null,
     taxSen: null,
     serviceChargeSen: null,

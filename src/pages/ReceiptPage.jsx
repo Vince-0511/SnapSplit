@@ -503,6 +503,8 @@ function ReceiptPage() {
               previewUrl={previewUrl}
               onMerchant={draftStore.updateMerchant}
               onAmount={draftStore.updateFinancialField}
+              onRate={draftStore.setRateCharge}
+              onRestoreRateAuto={draftStore.restoreRateChargeAuto}
               onRestoreSubtotalAuto={draftStore.restoreSubtotalAuto}
               onAddItem={draftStore.addItem}
               onRemoveItem={draftStore.removeItem}

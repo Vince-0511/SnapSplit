@@ -104,7 +104,7 @@ describe('ReceiptEditor component interactions (Phase 4C)', () => {
   it('invalid RM input shows an error and does not call onAmount', async () => {
     const user = userEvent.setup()
     const h = setup(completeDraft)
-    const input = screen.getByLabelText('Tax (RM)')
+    const input = screen.getByLabelText('Tax amount (RM)')
     await user.type(input, '1.234')
     expect(screen.getAllByText(/at most two decimals/i).length).toBeGreaterThan(0)
     // R03: invalid text commits null (unresolved) — confirmation centrally

@@ -24,8 +24,12 @@ All core functionality is deployed and owner-accepted:
   expected grand total, and explicit override/restore controls — plus
   automatic derivation of missing unit prices from quantity and line total
   when a receipt has no unit price column (exact integer-sen division only;
-  AI-extracted and manually entered values are never auto-overwritten).
-- Individual, quantity and shared item allocations with live sync.
+  AI-extracted and manually entered values are never auto-overwritten), plus
+  leader-controlled tax and service charge percentage sliders, presets and
+  precise inputs (with manual override and auto/restore modes).
+- Individual, quantity and shared item allocations with live sync, and
+  proportional pre-lock estimates based on each participant's currently
+  claimed share of the full receipt.
 - Per-participant confirmation, authoritative bill locking with exact
   integer-sen financial allocation (per-component adjustment distribution).
 - DuitNow QR upload, member payment view, payment-proof submission with
@@ -50,7 +54,7 @@ extraction) · deployed on Vercel.
   production)
 - `supabase/functions/scan-receipt/` — receipt-scanning Edge Function
 - `docs/` — architecture, data contract, testing results, backlog
-- `tests/` — 257 automated tests (28 files, all passing)
+- `tests/` — 279 automated tests (29 files, all passing)
 
 ## Development
 

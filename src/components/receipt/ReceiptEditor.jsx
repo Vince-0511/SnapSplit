@@ -15,6 +15,171 @@ import { autoExpectedTotal } from '../../utils/receiptEditor'
  * original receipt image shown alongside for reference.
  */
 
+/**
+ * Phase 9B.3: percentage slider + amount input for one charge (tax or
+ * service charge). `rateMode` 'auto' = amount computed from rate × subtotal
+ * (slider/percentage editable, amount read-only); 'manual' = amount editable
+ * (slider still visible as a convenience and switches back to auto on use).
+ * `effectiveBp` is the inferred rate of an AI-extracted amount (display only).
+ */
+function RateChargeControl({
+  label, kind, subtotalSen, amount, rateMode, rateBp, effectiveBp,
+  onRate, onAmount, onRestoreAuto, error, maxPercent, presets,
+}) {
+  const isAuto = rateMode === 'auto'
+  const [amountError, setAmountError] = useState(null)
+  // Local text state (mirrors AmountInput): the DOM input holds the user's
+  // text; the underlying sen value changes externally (rate auto-calc) and
+  // re-syncs only when the user isn't mid-typing.
+  const [text, setText] = useState(senToRMInput(amount))
+  const displayedText = senToRMInput(amount)
+  if (text !== displayedText && text === '' && amount !== null) {
+    setText(displayedText)
+  }
+  // Slider percentage (basis points → percent, 0.5 steps enforced by step).
+  const sliderBp = isAuto ? rateBp : (subtotalSen > 0
+    ? Math.round((amount * 10000) / subtotalSen) : 0)
+  const percent = (sliderBp / 100).toLocaleString('en-MY', {
+    minimumFractionDigits: sliderBp % 100 === 0 ? 0 : 1,
+    maximumFractionDigits: 1,
+  })
+  const sliderMaxBp = maxPercent * 100
+  return (
+    <div className="rounded-xl border border-line p-3">
+      <div className="flex items-center justify-between gap-2">
+        <label className="text-sm font-medium text-ink" htmlFor={`${kind}-rate`}>
+          {label} rate
+        </label>
+        <span className="font-semibold text-primary-dark">{percent}%</span>
+      </div>
+      <input
+        id={`${kind}-rate`}
+        type="range"
+        min={0}
+        max={sliderMaxBp}
+        step={50}
+        value={Math.min(sliderBp, sliderMaxBp)}
+        onChange={(e) => onRate(Number(e.target.value))}
+        aria-label={`${label} rate percentage`}
+        className="mt-2 w-full accent-primary"
+      />
+      <div className="mt-1 flex items-center gap-2">
+        <label className="text-xs font-medium text-ink-secondary" htmlFor={`${kind}-percent-input`}>
+          Exact %
+        </label>
+        <input
+          id={`${kind}-percent-input`}
+          type="text"
+          inputMode="decimal"
+          defaultValue={percent}
+          key={percent}
+          onChange={(e) => {
+            const v = parseFloat(e.target.value)
+            if (!Number.isNaN(v) && v >= 0) onRate(Math.round(v * 100))
+          }}
+          aria-label={`${label} exact percentage`}
+          className="w-20 rounded-xl border border-line px-2.5 py-2 text-sm min-h-9
+            focus:outline-2 focus:outline-offset-1 focus:outline-primary"
+        />
+        <span className="text-xs text-ink-secondary">% of subtotal</span>
+      </div>
+      <div className="mt-1 flex gap-1.5" role="group" aria-label={`${label} rate presets`}>
+        {presets.map((p) => (
+          <button key={p} type="button"
+            onClick={() => onRate(p * 100)}
+            className={`min-h-8 rounded-full px-2.5 text-xs font-semibold
+              ${sliderBp === p * 100
+                ? 'bg-primary text-white'
+                : 'border border-primary/40 text-primary hover:bg-primary-soft'}`}>
+            {p}%
+          </button>
+        ))}
+      </div>
+      <div className="mt-2">
+        <label className="text-xs font-medium text-ink-secondary" htmlFor={`${kind}-amount`}>
+          {label} amount (RM)
+        </label>
+        {isAuto ? (
+          <div className="flex items-center gap-2">
+            <input
+              id={`${kind}-amount`}
+              type="text"
+              inputMode="decimal"
+              value={displayedText}
+              readOnly
+              aria-label={`${label} amount (RM) — calculated from rate`}
+              className="mt-1 w-full rounded-xl border border-primary/30 bg-primary-soft/40 px-3.5 py-2.5 text-base min-h-11"
+            />
+            <button type="button"
+              onClick={() => onAmount(amount)}
+              aria-label={`Enter ${label} amount manually instead of calculating from the rate`}
+              className="mt-1 min-h-9 shrink-0 rounded-xl border border-primary/40 px-2.5 text-xs font-semibold text-primary hover:bg-primary-soft">
+              Enter manually
+            </button>
+          </div>
+        ) : (
+          <input
+            id={`${kind}-amount`}
+            type="text"
+            inputMode="decimal"
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value)
+              const parsed = parseRMInput(e.target.value)
+              if (!parsed.ok) {
+                setAmountError(parsed.error)
+                onAmount(null)
+                return
+              }
+              setAmountError(null)
+              onAmount(parsed.sen)
+            }}
+            placeholder="e.g. 12.50 — leave empty if unknown"
+            aria-invalid={amountError || error ? true : undefined}
+            className={`mt-1 w-full rounded-xl border px-3.5 py-2.5 text-base min-h-11
+              focus:outline-2 focus:outline-offset-1 focus:outline-primary
+              ${amountError || error ? 'border-error' : 'border-line'}`}
+          />
+        )}
+        {(amountError || error) && (
+          <p role="alert" className="mt-1 text-sm text-error">{amountError ?? error}</p>
+        )}
+        {effectiveBp !== null && !isAuto && (
+          <p className="mt-1 text-xs text-ink-secondary">
+            Effective rate: {(effectiveBp / 100).toLocaleString('en-MY', {
+              maximumFractionDigits: 2,
+            })}% of subtotal — inferred from the extracted amount, not a
+            confirmed restaurant rate. Moving the slider or editing the
+            percentage recalculates the amount.
+          </p>
+        )}
+        {!isAuto && amount === 0 && (
+          <span className="mr-2 inline-flex rounded-full bg-green-100 px-2 py-0.5 text-xs font-semibold text-success">is 0</span>
+        )}
+        {!isAuto && (
+          <div className="mt-1 flex items-center gap-2">
+            {amount === null && (
+              <button type="button"
+                onClick={() => {
+                  setAmountError(null)
+                  onAmount(0)
+                }}
+                className="min-h-8 rounded-full border border-primary/40 bg-primary-soft/50 px-2.5 text-xs font-semibold text-primary-dark hover:bg-primary-soft">
+                This is 0
+              </button>
+            )}
+            <button type="button" onClick={onRestoreAuto}
+              className="min-h-8 rounded-full border border-primary/40 px-2.5 text-xs font-semibold text-primary hover:bg-primary-soft"
+              aria-label={`Return ${label} to percentage-based calculation`}>
+              use {percent}% rate
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
 /** RM text input bound to a nullable integer-sen value.
  *  `signed` allows negative amounts (rounding adjustment only). */
 function AmountInput({ label, value, onChange, error, hint, signed = false,
@@ -253,10 +418,17 @@ const STATUS_META = {
   READY: { tone: 'success', label: 'Reconciled — ready for confirmation' },
 }
 
+/** Effective rate of an extracted charge amount vs the subtotal (basis
+ *  points), or null when either value is unknown. Display-only. */
+function effectiveBp(subtotalSen, amountSen) {
+  if (subtotalSen === null || subtotalSen <= 0 || amountSen === null) return null
+  return Math.round((amountSen * 10000) / subtotalSen)
+}
+
 export default function ReceiptEditor({
   draft, validation, confirmed, previewUrl,
-  onMerchant, onAmount, onRestoreSubtotalAuto, onAddItem, onRemoveItem,
-  onItem, onConfirm, onPublish,
+  onMerchant, onAmount, onRate, onRestoreRateAuto, onRestoreSubtotalAuto,
+  onAddItem, onRemoveItem, onItem, onConfirm, onPublish,
   publishing = false,
 }) {
   // The confirmation lives in the draft store (reset on any edit); the
@@ -332,10 +504,34 @@ export default function ReceiptEditor({
             error={validation.warnings.find(w => w.startsWith('Item lines'))}
             auto={draft.subtotalAuto === true}
             onRestoreAuto={onRestoreSubtotalAuto} />
-          <AmountInput label="Tax (RM)" value={draft.taxSen}
-            onChange={(sen) => onAmount('taxSen', sen)} />
-          <AmountInput label="Service charge (RM)" value={draft.serviceChargeSen}
-            onChange={(sen) => onAmount('serviceChargeSen', sen)} />
+          <RateChargeControl
+            label="Tax" kind="tax"
+            subtotalSen={draft.subtotalSen}
+            amount={draft.taxSen}
+            rateMode={draft.taxRateMode ?? 'manual'}
+            rateBp={draft.taxRateBp ?? 0}
+            effectiveBp={effectiveBp(draft.subtotalSen, draft.taxSen)}
+            onRate={(bp) => onRate('tax', bp)}
+            onAmount={(sen) => onAmount('taxSen', sen)}
+            onRestoreAuto={() => onRestoreRateAuto('tax')}
+            error={validation.warnings.find(w => w.startsWith('Tax'))}
+            maxPercent={10}
+            presets={[0, 6, 8]}
+          />
+          <RateChargeControl
+            label="Service charge" kind="service"
+            subtotalSen={draft.subtotalSen}
+            amount={draft.serviceChargeSen}
+            rateMode={draft.serviceRateMode ?? 'manual'}
+            rateBp={draft.serviceRateBp ?? 0}
+            effectiveBp={effectiveBp(draft.subtotalSen, draft.serviceChargeSen)}
+            onRate={(bp) => onRate('service', bp)}
+            onAmount={(sen) => onAmount('serviceChargeSen', sen)}
+            onRestoreAuto={() => onRestoreRateAuto('service')}
+            error={validation.warnings.find(w => w.startsWith('Service'))}
+            maxPercent={20}
+            presets={[0, 5, 10]}
+          />
           <AmountInput label="Discount (RM)" value={draft.discountSen}
             onChange={(sen) => onAmount('discountSen', sen)}
             hint="Stored as a positive number; subtracted from the total." />

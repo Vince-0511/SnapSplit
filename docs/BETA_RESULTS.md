@@ -32,7 +32,13 @@ Rows are appended per session by Member 4; do not pre-fill.
 
 | Bug ID | Session | Severity | Summary | Status |
 |---|---|---|---|---|
-| _(none yet)_ | | | | |
+| BUG-001 | Beta testing (participant report) | S2 Major | Estimated financial adjustments during partial claiming concentrated the entire receipt tax/service charge onto claimed items (e.g. food RM 35.66 → allocated tax RM 8.66 instead of ≈ RM 2.14). Root cause: estimate allocated over claimed food instead of the full receipt subtotal. **Fixed** — estimates now allocate against the full receipt subtotal basis; final locked amounts were never affected (server always used the full subtotal). Owner-accepted (24/24). |
+| UX-001 | Beta testing (usability) | S3 Minor | Leader had no convenient way to set the restaurant's tax and service charge from typical percentage rates. **Implemented** — leader-only percentage sliders, presets and precise inputs on the Receipt tab (member view unchanged/read-only). Owner-accepted (24/24). |
+| BUG-002 | Owner review round | S2 Major | Fully allocated preview could fail to reconcile exactly to the receipt total (independent nearest-sen rounding per participant). **Fixed** — full allocation now uses the authoritative-compatible largest-remainder pass (RM 10.01 regression test). |
+| BUG-003 | Owner review round | S3 Minor | No accessible action to leave auto-calculation mode for a manually entered charge amount. **Fixed** — "Enter manually" action added to auto-mode amounts. |
+
+_(No other bugs reported. No completed-session feedback recorded yet — see
+session log above.)
 
 ---
 
